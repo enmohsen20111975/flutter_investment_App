@@ -167,6 +167,10 @@ class MobileApiService {
     return _withRetry(() => _api.markNotificationRead(id), label: 'markNotificationRead');
   }
 
+  Future<Map<String, dynamic>> markAllNotificationsRead() {
+    return _withRetry(() => _api.markAllNotificationsRead(), label: 'markAllNotificationsRead');
+  }
+
   // ---------------------------------------------------------------------------
   // Alerts
   // ---------------------------------------------------------------------------

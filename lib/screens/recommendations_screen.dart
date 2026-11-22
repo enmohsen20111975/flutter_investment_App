@@ -122,19 +122,8 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       final persona = _personaApiParam;
       final status = _statusApiParam;
 
-      List<dynamic> rawRecs = <dynamic>[];
-      List<Map<String, dynamic>> reports = <Map<String, dynamic>>[];
-
-      final results = await Future.wait([
-        _fetchRecommendations(market, persona, status),
-        _fetchMorningReports(),
-      ]).timeout(const Duration(seconds: 15));
-      rawRecs = List<dynamic>.from(results[0]);
-      reports = List<Map<String, dynamic>>.from(
-        results[1]
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e)),
-      );
+      List<dynamic> rawRecs = await _fetchRecommendations(market, persona, status)
+          .timeout(const Duration(seconds: 15));
 
       if (rawRecs.isEmpty) {
         rawRecs = await _fetchMobileRecommendations(market, persona, status);
@@ -204,7 +193,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
         recommendations: recs,
         expertStats: stats,
         aiInsights: null,
-        morningReports: reports,
       );
     } catch (e, stack) {
       debugPrint('[Recommendations] _fetchData outer exception: $e\n$stack');
@@ -222,23 +210,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       debugPrint('[Recommendations] _fetchFreshness failed: $e');
       return null;
     }
-  }
-
-  Future<List<Map<String, dynamic>>> _fetchMorningReports() async {
-    try {
-      final reportsResponse = await api.getMorningReports();
-      final dynamic reportsRaw =
-          reportsResponse['reports'] ?? reportsResponse['data'];
-      if (reportsRaw is List) {
-        return reportsRaw
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-      }
-    } catch (e) {
-      debugPrint('[Recommendations] getMorningReports failed: $e');
-    }
-    return <Map<String, dynamic>>[];
   }
 
   Future<List<dynamic>> _fetchRecommendations(
@@ -345,7 +316,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
 
               final recs = data.recommendations;
               final stats = data.expertStats;
-              final reports = data.morningReports;
 
               return SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -362,12 +332,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                     _buildStatusFilter(),
                     const SizedBox(height: 12),
                     ...recs.map((rec) => _buildRecommendationCard(rec)),
-                    if (reports.isNotEmpty) ...[
-                      const SizedBox(height: 24),
-                      _buildSectionHeader('التقارير الصباحية', Icons.newspaper),
-                      const SizedBox(height: 8),
-                      ...reports.map((r) => _buildMorningReportCard(r)),
-                    ],
                     const SizedBox(height: 100),
                   ],
                 ),
@@ -539,16 +503,6 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     );
   }
 
-  Widget _buildSectionHeader(String title, IconData icon) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: AppColors.primary),
-        const SizedBox(width: 8),
-        Text(title, style: AppTypography.titleSmall),
-      ],
-    );
-  }
-
   Color _statusColor(String? status) {
     final s = _normalizeStatus(status);
     if (s == 'target_hit' || s == 'success') return AppColors.success;
@@ -701,45 +655,16 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     if (a.contains('sell') || a.contains('بيع')) return Icons.trending_down;
     return Icons.remove;
   }
-
-  Widget _buildMorningReportCard(Map<String, dynamic> report) {
-    final text = report['report_text'] ?? report['content'] ?? '';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: const [
-          Icon(Icons.newspaper, size: 16, color: AppColors.primary),
-          SizedBox(width: 8),
-          Text('تقرير صباحي', style: AppTypography.titleSmall),
-          Spacer()
-        ]),
-        if (text.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(text,
-              style: AppTypography.bodySmall,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis)
-        ],
-      ]),
-    );
-  }
 }
 
 class RecommendationsData {
   final List<ExpertRecommendation> recommendations;
   final List<ExpertStats> expertStats;
   final Map<String, dynamic>? aiInsights;
-  final List<Map<String, dynamic>> morningReports;
 
   RecommendationsData({
     required this.recommendations,
     required this.expertStats,
     this.aiInsights,
-    required this.morningReports,
   });
 }

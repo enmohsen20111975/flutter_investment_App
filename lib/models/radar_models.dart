@@ -1,0 +1,172 @@
+// ============================================================================
+// مساعد الاستثمار Flutter - Radar, Speculative Live & Lifecycle Models
+// ============================================================================
+
+import 'json_helpers.dart';
+
+class SpeculativeLiveOpportunity {
+  final String? id;
+  final String ticker;
+  final String market;
+  final String persona;
+  final String track;
+  final String signal;
+  final double? entryPrice;
+  final double? targetPrice;
+  final double? stopLoss;
+  final double? riskReward;
+  final double? confidence;
+  final String status;
+  final String? detectedAt;
+
+  SpeculativeLiveOpportunity({
+    this.id,
+    required this.ticker,
+    required this.market,
+    required this.persona,
+    required this.track,
+    required this.signal,
+    this.entryPrice,
+    this.targetPrice,
+    this.stopLoss,
+    this.riskReward,
+    this.confidence,
+    required this.status,
+    this.detectedAt,
+  });
+
+  factory SpeculativeLiveOpportunity.fromJson(Map<String, dynamic> json) {
+    return SpeculativeLiveOpportunity(
+      id: json['id']?.toString(),
+      ticker: (json['ticker'] ?? json['symbol'] ?? '').toString(),
+      market: (json['market'] ?? 'EGX').toString(),
+      persona: (json['persona'] ?? 'gambler').toString(),
+      track: (json['track'] ?? 'speculative_live').toString(),
+      signal: (json['signal'] ?? json['signal_type'] ?? 'BUY').toString(),
+      entryPrice: parseDouble(json['entry_price']),
+      targetPrice: parseDouble(json['target_price']),
+      stopLoss: parseDouble(json['stop_loss']),
+      riskReward: parseDouble(json['risk_reward']),
+      confidence: parseDouble(json['confidence'] ?? json['master_score']),
+      status: (json['status'] ?? 'PENDING').toString(),
+      detectedAt: (json['created_at'] ?? json['prediction_date'])?.toString(),
+    );
+  }
+}
+
+class RadarOpportunity {
+  final String ticker;
+  final String market;
+  final String discoveryState;
+  final String? signalState;
+  final String? scenarioType;
+  final String? createdAt;
+  final String? updatedAt;
+  final String? scenarioVersionId;
+
+  RadarOpportunity({
+    required this.ticker,
+    required this.market,
+    required this.discoveryState,
+    this.signalState,
+    this.scenarioType,
+    this.createdAt,
+    this.updatedAt,
+    this.scenarioVersionId,
+  });
+
+  factory RadarOpportunity.fromJson(Map<String, dynamic> json) {
+    return RadarOpportunity(
+      ticker: (json['ticker'] ?? '').toString(),
+      market: (json['market'] ?? 'EGX').toString(),
+      discoveryState: (json['discovery_state'] ?? 'EARLY_DISCOVERY').toString(),
+      signalState: json['signal_state']?.toString(),
+      scenarioType: json['scenario_type']?.toString(),
+      createdAt: json['created_at']?.toString(),
+      updatedAt: json['updated_at']?.toString(),
+      scenarioVersionId: json['scenario_version_id']?.toString(),
+    );
+  }
+}
+
+class OpportunityRadarResponse {
+  final bool success;
+  final bool available;
+  final String? reason;
+  final Map<String, int> counts;
+  final List<RadarOpportunity> items;
+
+  OpportunityRadarResponse({
+    required this.success,
+    required this.available,
+    this.reason,
+    required this.counts,
+    required this.items,
+  });
+
+  factory OpportunityRadarResponse.fromJson(Map<String, dynamic> json) {
+    final countsMap = <String, int>{};
+    if (json['counts'] is Map) {
+      for (final e in (json['counts'] as Map).entries) {
+        countsMap[e.key.toString()] = parseInt(e.value) ?? 0;
+      }
+    }
+    final rawItems = json['items'];
+    final itemsList = rawItems is List
+        ? rawItems
+            .whereType<Map>()
+            .map((e) => RadarOpportunity.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <RadarOpportunity>[];
+    return OpportunityRadarResponse(
+      success: parseBool(json['success']) ?? true,
+      available: parseBool(json['available']) ?? itemsList.isNotEmpty,
+      reason: json['reason']?.toString(),
+      counts: countsMap,
+      items: itemsList,
+    );
+  }
+}
+
+class OpportunityLifecycle {
+  final bool available;
+  final String ticker;
+  final String? discoveryState;
+  final String? signalState;
+  final Map<String, dynamic>? scenarios;
+  final Map<String, dynamic>? dossier;
+  final List<Map<String, dynamic>> eventsTimeline;
+
+  OpportunityLifecycle({
+    required this.available,
+    required this.ticker,
+    this.discoveryState,
+    this.signalState,
+    this.scenarios,
+    this.dossier,
+    required this.eventsTimeline,
+  });
+
+  factory OpportunityLifecycle.fromJson(Map<String, dynamic> json, {String ticker = ''}) {
+    final layers = json['layers'] is Map ? json['layers'] as Map : const {};
+    final rawEvents = json['events_timeline'];
+    final events = rawEvents is List
+        ? rawEvents.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
+
+    return OpportunityLifecycle(
+      available: parseBool(json['available']) ??
+          (layers.isNotEmpty || events.isNotEmpty),
+      ticker: (json['ticker'] ?? ticker).toString(),
+      discoveryState: layers['discovery_state']?.toString(),
+      signalState: layers['signal_state']?.toString(),
+      scenarios: json['scenarios'] is Map
+          ? Map<String, dynamic>.from(json['scenarios'] as Map)
+          : null,
+      dossier: json['dossier'] is Map
+          ? Map<String, dynamic>.from(json['dossier'] as Map)
+          : null,
+      eventsTimeline: events,
+    );
+  }
+}

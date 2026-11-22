@@ -5,11 +5,13 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'theme/colors.dart';
 // THEME-OVERHAUL-2: DashboardScreen اتشال من الـ tabs (اتدمج في الأسواق)
 // لو محتاجينه لاحقاً في الـ Drawer، نرجع الـ import
 import 'screens/stocks_screen.dart';
+import 'screens/today_screen.dart';
 import 'screens/stock_history_screen.dart';
 import 'screens/currency_screen.dart';
 import 'screens/crypto_screen.dart';
@@ -26,27 +28,15 @@ import 'screens/metals_screen.dart';
 import 'screens/learning_backtest_screen.dart';
 import 'core/share.dart';
 import 'screens/notifications_screen.dart';
-import 'screens/dual_track_screen.dart';
-import 'screens/wealth_charts_screen.dart';
-import 'screens/top_up_recommendations_screen.dart';
-import 'screens/prediction_tracking_screen.dart';
 import 'screens/alerts_center_screen.dart';
-import 'screens/alerts_screen.dart';
 import 'screens/news_screen.dart';
 import 'screens/screener_screen.dart';
 import 'screens/trading_chart_screen.dart';
-import 'screens/reports_screen.dart';
 import 'screens/simulation_screen.dart';
 import 'screens/prediction_performance_screen.dart';
 import 'screens/trading_journal_screen.dart';
 import 'screens/smart_confluence_screen.dart';
 import 'screens/live_monitor_screen.dart';
-import 'screens/radar_screen.dart';
-import 'screens/academy_screen.dart';
-import 'screens/academy_encyclopedia_screen.dart';
-import 'screens/candle_simulator_screen.dart';
-import 'screens/risk_profiler_screen.dart';
-import 'screens/persona_screen.dart';
 import 'screens/radar_hub_screen.dart';
 import 'screens/tools_hub_screen.dart';
 // THEME-OVERHAUL-2: investors_screen + stock_search_dialog imports اتـ شالتهم
@@ -77,6 +67,7 @@ class _MainNavigatorState extends State<MainNavigator> {
   String _selectedMarket = 'EGX';
   int _notificationCount = 0;
   Timer? _notificationPollTimer;
+  DateTime? _lastBackPressedAt;
   List<_MarketOption> _marketOptions = const [
     _MarketOption('EGX', 'مصر'),
     _MarketOption('TADAWUL', 'السعودية'),
@@ -101,28 +92,28 @@ class _MainNavigatorState extends State<MainNavigator> {
     if (!_loadedTabs.contains(index)) {
       return const SizedBox.shrink();
     }
-    // THEME-OVERHAUL-2: 5 Golden Pillars mapping
-    //   Tab 0 → الأسواق (StocksScreen — الأسهم + تبويبات للأصول الأخرى)
-    //   Tab 1 → الرادار (RadarHubScreen — صائد الفرص + Confluence + AI)
-    //   Tab 2 → المحفظة (PortfolioScreen — المحفظة + Watchlist)
-    //   Tab 3 → المختبر (ToolsHubScreen — المحاكاة + الأكاديمية + التقارير)
-    //   Tab 4 → الحساب (SettingsScreen — الإعدادات + التنبيهات + الاشتراك)
+    // Reorg Spec: 4 Primary Tabs:
+    //   Tab 0 → اليوم (TodayScreen)
+    //   Tab 1 → الرادار (RadarHubScreen — المضارب الحي + رادار السيولة + دورة الفرصة)
+    //   Tab 2 → الأسواق (StocksScreen — الأسهم + قائمة المراقبة + تفاصيل السهم)
+    //   Tab 3 → محفظتي (PortfolioScreen)
     switch (index) {
       case 0:
-        return StocksScreen(
-          key: _stocksKey,
+        return TodayScreen(
           marketVersion: _marketVersion,
+          onSwitchTab: _setTabIndex,
         );
       case 1:
         return RadarHubScreen(
           marketVersion: _marketVersion,
         );
       case 2:
-        return const PortfolioScreen();
+        return StocksScreen(
+          key: _stocksKey,
+          marketVersion: _marketVersion,
+        );
       case 3:
-        return const ToolsHubScreen();
-      case 4:
-        return const SettingsScreen();
+        return const PortfolioScreen();
       default:
         return const SizedBox.shrink();
     }
@@ -326,9 +317,37 @@ class _MainNavigatorState extends State<MainNavigator> {
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+          Navigator.of(context).pop();
+          return;
+        }
+        if (_currentIndex != 0) {
+          _setTabIndex(0);
+          return;
+        }
+        final now = DateTime.now();
+        if (_lastBackPressedAt == null ||
+            now.difference(_lastBackPressedAt!) > const Duration(seconds: 2)) {
+          _lastBackPressedAt = now;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text('اضغط مرة أخرى للخروج من التطبيق'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
         key: _scaffoldKey,
         drawer: _buildDrawer(),
         // ── Persistent AppBar with drawer toggle + command bar ──
@@ -496,8 +515,8 @@ class _MainNavigatorState extends State<MainNavigator> {
           ],
         ),
         body: IndexedStack(
-          index: _currentIndex,
-          children: List.generate(5, (index) => _buildTabScreen(index)),
+          index: _currentIndex.clamp(0, 3),
+          children: List.generate(4, (index) => _buildTabScreen(index)),
         ),
         // THEME-OVERHAUL-2: إزالة FloatingActionButton المشوه (gradient نيون)
         // واستبداله بزر بحث أنيق في شريط العنوان العلوي (موجود في AppBar)
@@ -515,7 +534,7 @@ class _MainNavigatorState extends State<MainNavigator> {
             ],
           ),
           child: BottomNavigationBar(
-            currentIndex: _currentIndex,
+            currentIndex: _currentIndex.clamp(0, 3),
             onTap: _setTabIndex,
             type: BottomNavigationBarType.fixed,
             backgroundColor: Colors.transparent,
@@ -525,11 +544,10 @@ class _MainNavigatorState extends State<MainNavigator> {
             selectedFontSize: 11,
             unselectedFontSize: 10,
             items: const [
-              // THEME-OVERHAUL-2: 5 Golden Pillars (مطابقة Master Blueprint)
               BottomNavigationBarItem(
-                icon: Icon(Icons.show_chart_rounded),
-                activeIcon: Icon(Icons.show_chart, color: AppColors.primaryGlow),
-                label: 'الأسواق',
+                icon: Icon(Icons.today_rounded),
+                activeIcon: Icon(Icons.today, color: AppColors.primaryGlow),
+                label: 'اليوم',
               ),
               BottomNavigationBarItem(
                 icon: Icon(Icons.radar_rounded),
@@ -537,24 +555,20 @@ class _MainNavigatorState extends State<MainNavigator> {
                 label: 'الرادار',
               ),
               BottomNavigationBarItem(
+                icon: Icon(Icons.show_chart_rounded),
+                activeIcon: Icon(Icons.show_chart, color: AppColors.primaryGlow),
+                label: 'الأسواق',
+              ),
+              BottomNavigationBarItem(
                 icon: Icon(Icons.account_balance_wallet_rounded),
                 activeIcon: Icon(Icons.account_balance_wallet, color: AppColors.primaryGlow),
-                label: 'المحفظة',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.science_rounded),
-                activeIcon: Icon(Icons.science, color: AppColors.quantumGold),
-                label: 'المختبر',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.person_rounded),
-                activeIcon: Icon(Icons.person, color: AppColors.primaryGlow),
-                label: 'الحساب',
+                label: 'محفظتي',
               ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -573,46 +587,6 @@ void _showCommandBar() {
           Navigator.pop(ctx);
           _setTabIndex(index);
         },
-      ),
-    );
-  }
-
-  // ── DTO Services Sheet ──
-  void _showServicesSheet(BuildContext context) {
-    final services = [
-      _ServiceItem(Icons.cloud_queue_rounded, 'VPS Python', 'خادم التحليلات', true, '12ms'),
-      _ServiceItem(Icons.storage_rounded, 'Database', 'قاعدة البيانات', true, '3ms'),
-      _ServiceItem(Icons.update_rounded, 'Data Freshness', 'تحديث البيانات', true, '< 30s'),
-      _ServiceItem(Icons.security_rounded, 'Auth Service', 'خدمة المصادقة', true, 'OK'),
-      _ServiceItem(Icons.cached_rounded, 'Cache Manager', 'مدير الذاكرة المؤقتة', true, 'Active'),
-    ];
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('الخدمات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            ...services.map((s) => ListTile(
-              leading: Icon(s.icon, color: s.online ? AppColors.quantumEmerald : AppColors.quantumCrimson),
-              title: Text(s.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
-              subtitle: Text(s.nameAr, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: s.online ? AppColors.quantumEmerald.withValues(alpha: 0.2) : AppColors.quantumCrimson.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  s.online ? 'Online • ${s.latency}' : 'Offline',
-                  style: TextStyle(color: s.online ? AppColors.quantumEmerald : AppColors.quantumCrimson, fontSize: 11),
-                ),
-              ),
-            )),
-          ],
-        ),
       ),
     );
   }
@@ -821,110 +795,52 @@ void _showCommandBar() {
 
             const SizedBox(height: 8),
 
-            // ── Tree Category 1: الأسواق والأصول المالية ──
+            // ── 1. الأصول الأخرى (غير الأسهم) ──
             _buildTreeCategory(
-              title: 'الأسواق والأصول المالية',
+              title: 'الأصول الأخرى',
               icon: Icons.candlestick_chart_rounded,
-              badgeCount: '6',
+              badgeCount: '3',
               accentColor: AppColors.quantumEmerald,
               children: [
-                _buildTreeSubItem(Icons.domain_rounded, 'الأسهم المصرية والخليجية', () {
-                  _setTabIndex(1);
-                }),
-                _buildTreeSubItem(Icons.currency_bitcoin_rounded, 'الكريبتو والعملات الرقمية', () {
-                  // FIX (FLUTTER-PROD-2): كان بـ _setTabIndex(3) → بيفتح PortfolioScreen (tab 3)
-                  // بدل ما يفتح CryptoScreen. ده navigation bug خطير.
-                  _navigateTo(const CryptoScreen());
-                }),
-                _buildTreeSubItem(Icons.diamond_rounded, 'الذهب والمعادن وعيار 21', () => _navigateTo(const MetalsScreen())),
-                _buildTreeSubItem(Icons.currency_exchange_rounded, 'أسعار صرف العملات الأجنبية', () => _navigateTo(const CurrencyScreen())),
-                _buildTreeSubItem(Icons.bar_chart_rounded, 'تفاصيل وشارت السهم', () => _navigateTo(const StockHistoryScreen(ticker: 'EGX'))),
-                _buildTreeSubItem(Icons.stacked_line_chart_rounded, 'الشارت التفاعلي الشامل', () => _navigateTo(const TradingChartScreen(ticker: 'EGX'))),
+                _buildTreeSubItem(Icons.diamond_rounded, 'الذهب والمعادن', () => _navigateTo(const MetalsScreen())),
+                _buildTreeSubItem(Icons.currency_exchange_rounded, 'أسعار الصرف والعملات', () => _navigateTo(const CurrencyScreen())),
+                _buildTreeSubItem(Icons.currency_bitcoin_rounded, 'العملات الرقمية', () => _navigateTo(const CryptoScreen())),
               ],
             ),
 
-            // ── Tree Category 2: الفرص وتوصيات AI ──
+            // ── 2. الأدوات والتحليل ──
             _buildTreeCategory(
-              title: 'الفرص والذكاء الاصطناعي',
+              title: 'الأدوات والتحليل',
               icon: Icons.auto_awesome_rounded,
-              badgeCount: '7',
+              badgeCount: '4',
               accentColor: AppColors.quantumGold,
               children: [
-                _buildTreeSubItem(Icons.local_fire_department_rounded, 'صائد الفرص الانفجارية', () {
-                  _setTabIndex(2);
-                }),
-                _buildTreeSubItem(Icons.hub_rounded, 'التلاقي الذكي (Confluence)', () => _navigateTo(const SmartConfluenceScreen())),
-                _buildTreeSubItem(Icons.psychology_rounded, 'تحليل ومحرك AI', () => _navigateTo(const AiAnalysisScreen())),
-                _buildTreeSubItem(Icons.batch_prediction_rounded, 'توصيات وتوقعات الخبراء', () => _navigateTo(const RecommendationsScreen())),
-                _buildTreeSubItem(Icons.filter_alt_rounded, 'المسح الفني المتعدد (Screener)', () => _navigateTo(const ScreenerScreen())),
-                _buildTreeSubItem(Icons.radar_rounded, 'رادار السيولة والميكرز', () => _navigateTo(const RadarScreen())),
-                _buildTreeSubItem(Icons.bolt_rounded, 'المراقبة اللحظية', () => _navigateTo(const LiveMonitorScreen())),
+                _buildTreeSubItem(Icons.psychology_rounded, 'التحليل بالذكاء الاصطناعي', () => _navigateTo(const AiAnalysisScreen())),
+                _buildTreeSubItem(Icons.filter_alt_rounded, 'المسح الفني (Screener)', () => _navigateTo(const ScreenerScreen())),
+                _buildTreeSubItem(Icons.science_rounded, 'مركز الأدوات والمختبر', () => _navigateTo(const ToolsHubScreen())),
+                _buildTreeSubItem(Icons.fact_check_rounded, 'تقييم دقة التوقعات', () => _navigateTo(const PredictionPerformanceScreen())),
               ],
             ),
 
-            // ── Tree Category 3: أدوات واختبارات التداول ──
+            // ── 3. المتابعة والتنبيهات ──
             _buildTreeCategory(
-              title: 'أدوات واختبارات التداول',
-              icon: Icons.build_circle_rounded,
-              badgeCount: '7',
+              title: 'المتابعة والأخبار',
+              icon: Icons.notifications_active_rounded,
+              badgeCount: '3',
               accentColor: AppColors.info,
               children: [
-                _buildTreeSubItem(Icons.science_rounded, 'محاكاة التداول والاختبار', () => _navigateTo(const SimulationScreen())),
-                _buildTreeSubItem(Icons.menu_book_rounded, 'يومية وسجل التداول', () => _navigateTo(const TradingJournalScreen())),
-                _buildTreeSubItem(Icons.merge_rounded, 'التوقعات المزدوجة (Dual Track)', () => _navigateTo(const DualTrackScreen())),
-                _buildTreeSubItem(Icons.track_changes_rounded, 'تتبّع التوقعات', () => _navigateTo(const PredictionTrackingScreen())),
-                _buildTreeSubItem(Icons.fact_check_rounded, 'تقييم دقة التوقعات', () => _navigateTo(const PredictionPerformanceScreen())),
-                _buildTreeSubItem(Icons.history_edu_rounded, 'مختبر التعلم والباك تيست', () => _navigateTo(const LearningBacktestScreen())),
-                _buildTreeSubItem(Icons.waterfall_chart_rounded, 'محاكاة الشموع اليابانية', () => _navigateTo(const CandleSimulatorScreen())),
-              ],
-            ),
-
-            // ── Tree Category 4: الأكاديمية والتقارير ──
-            _buildTreeCategory(
-              title: 'الأكاديمية والتقارير',
-              icon: Icons.school_rounded,
-              badgeCount: '5',
-              accentColor: Colors.purpleAccent,
-              children: [
-                _buildTreeSubItem(Icons.workspace_premium_rounded, 'أكاديمية M2y التعليمية', () => _navigateTo(const AcademyScreen())),
-                _buildTreeSubItem(Icons.menu_book_sharp, 'موسوعة الاستثمار', () => _navigateTo(const AcademyEncyclopediaScreen())),
-                _buildTreeSubItem(Icons.newspaper_rounded, 'الأخبار والخبر العاجل', () => _navigateTo(const NewsScreen())),
-                _buildTreeSubItem(Icons.article_rounded, 'التقارير اليومية والصباحية', () => _navigateTo(const ReportsScreen())),
-                _buildTreeSubItem(Icons.calculate_rounded, 'حاسبة الزكاة والاستثمار', () => _navigateTo(const ZakatScreen())),
-              ],
-            ),
-
-            // ── Tree Category 5: المحفظة والحساب ──
-            _buildTreeCategory(
-              title: 'المحفظة والإعدادات',
-              icon: Icons.account_balance_wallet_rounded,
-              badgeCount: '9',
-              accentColor: AppColors.quantumEmerald,
-              children: [
-                _buildTreeSubItem(Icons.account_balance_wallet_rounded, 'المحفظة وتوزيع الأصول', () {
-                  // FIX (FLUTTER-PROD-2): كان بـ _setTabIndex(4) → بيفتح ToolsHubScreen (tab 4)
-                  // بدل ما يفتح PortfolioScreen (tab 3).
-                  _setTabIndex(3);
-                }),
-                _buildTreeSubItem(Icons.stacked_line_chart_rounded, 'رسوم الثروة البيانية', () => _navigateTo(const WealthChartsScreen())),
-                _buildTreeSubItem(Icons.trending_up_rounded, 'توصيات زيادة المركز', () => _navigateTo(const TopUpRecommendationsScreen())),
-                _buildTreeSubItem(Icons.visibility_rounded, 'قائمة المراقبة والمتابعة', () => _navigateTo(const WatchlistScreen())),
-                _buildTreeSubItem(Icons.tune_rounded, 'إدارة التنبيهات والأسعار', () => _navigateTo(const AlertsScreen())),
+                _buildTreeSubItem(Icons.visibility_rounded, 'قائمة المراقبة', () => _navigateTo(const WatchlistScreen())),
                 _buildTreeSubItem(Icons.notifications_active_rounded, 'مركز التنبيهات الموحّد', () => _navigateTo(const AlertsCenterScreen())),
-                _buildTreeSubItem(Icons.notifications_rounded, 'مركز الإشعارات', () => _navigateTo(const NotificationsScreen())),
-                _buildTreeSubItem(Icons.card_membership_rounded, 'باقات الاشتراكات والترقية', () => _navigateTo(const SubscriptionScreen())),
-                _buildTreeSubItem(Icons.settings_rounded, 'الإعدادات العامة', () => _navigateTo(const SettingsScreen())),
+                _buildTreeSubItem(Icons.newspaper_rounded, 'الأخبار العاجلة', () => _navigateTo(const NewsScreen())),
               ],
             ),
 
-            const Divider(color: AppColors.quantumGlassBorder, height: 24),
+            const Divider(color: AppColors.quantumGlassBorder, height: 20),
 
-// ── Quick Preferences ──
-            _buildTreeSubItem(Icons.psychology_alt_rounded, 'استبيان تحليل المخاطر', () => _navigateTo(const RiskProfilerScreen())),
-            _buildTreeSubItem(Icons.person_pin_rounded, 'تحليل الشخصية', () => _navigateTo(const PersonaScreen())),
-            _buildTreeSubItem(Icons.language_rounded, 'فتح موقع invist.m2y.net', () => _navigateTo(const WebViewScreen())),
-            _buildTreeSubItem(Icons.hub_rounded, 'الخدمات', () => _showServicesSheet(context)),
-            _buildTreeSubItem(Icons.share_rounded, 'مشاركة على منصات مختلفة', () => _showShareSheet(context)),
+            // ── 4. الحساب والاشتراك ──
+            _buildTreeSubItem(Icons.card_membership_rounded, 'باقات الاشتراك والترقية', () => _navigateTo(const SubscriptionScreen())),
+            _buildTreeSubItem(Icons.settings_rounded, 'الإعدادات العامة', () => _navigateTo(const SettingsScreen())),
+            _buildTreeSubItem(Icons.share_rounded, 'مشاركة التطبيق', () => _showShareSheet(context)),
             _buildTreeSubItem(
               Icons.login, _isLoggedIn ? 'تسجيل الخروج' : 'تسجيل الدخول', () {
                 if (_isLoggedIn) {
@@ -1109,8 +1025,6 @@ class _CommandBarDialogState extends State<_CommandBarDialog> {
         () => const ScreenerScreen(), null),
     _CommandAction('الشارت التفاعلي', Icons.candlestick_chart_outlined,
         Icons.candlestick_chart, () => const TradingChartScreen(ticker: 'EGX'), null),
-    _CommandAction('التقارير اليومية', Icons.description_outlined,
-        Icons.description, () => const ReportsScreen(), null),
     _CommandAction('محاكاة التداول', Icons.science_outlined, Icons.science,
         () => const SimulationScreen(), null),
     _CommandAction('تقييم التوقعات', Icons.fact_check_outlined,
@@ -1264,13 +1178,4 @@ class _CommandAction {
 
   _CommandAction(this.label, this.icon, this.activeIcon, this.screenBuilder,
       this.tabIndex);
-}
-
-class _ServiceItem {
-  final IconData icon;
-  final String name;
-  final String nameAr;
-  final bool online;
-  final String latency;
-  _ServiceItem(this.icon, this.name, this.nameAr, this.online, this.latency);
 }

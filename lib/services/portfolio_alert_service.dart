@@ -38,13 +38,17 @@ class PortfolioAlertService {
     _isRunning = true;
     debugPrint('[PortfolioAlertService] Started - delayed first check by 12s');
 
-    // تأخير الفحص المبدئي 12 ثانية حتى تنتهي الشاشة الرئيسية من الرندر بالكامل
+    // تأخير الفحص المبدئي وتوزيعه حتى تنتهي الشاشة الرئيسية من الرندر بالكامل
     _initialDelayTimer?.cancel();
-    _initialDelayTimer = Timer(const Duration(seconds: 12), () {
+    _initialDelayTimer = Timer(const Duration(seconds: 15), () async {
       if (!_isRunning) return;
-      _checkPortfolio();
-      _checkWhales();
-      _checkPriceAlerts();
+      await _checkPortfolio();
+      if (!_isRunning) return;
+      await Future.delayed(const Duration(seconds: 10));
+      await _checkWhales();
+      if (!_isRunning) return;
+      await Future.delayed(const Duration(seconds: 10));
+      await _checkPriceAlerts();
     });
 
     // مراقبة المحفظة كل 5 دقايق
@@ -153,16 +157,19 @@ class PortfolioAlertService {
         double currentPrice = 0.0;
         try {
           final res = await _api.dio.get(
-            '/api/mobile/stocks/$ticker',
+            '/api/stocks/$ticker',
             options: Options(
-              sendTimeout: const Duration(seconds: 3),
-              receiveTimeout: const Duration(seconds: 3),
+              sendTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 15),
             ),
           );
           if (res.data is Map) {
-            final val = res.data['price'] ??
+            final val = res.data['current_price'] ??
+                res.data['price'] ??
+                res.data['data']?['current_price'] ??
                 res.data['data']?['price'] ??
                 res.data['currentPrice'] ??
+                res.data['close'] ??
                 0;
             currentPrice = (val as num).toDouble();
           }

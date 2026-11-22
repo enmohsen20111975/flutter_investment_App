@@ -52,7 +52,7 @@ class _PredictionTrackingScreenState
   Future<List<Map<String, dynamic>>> _fetchList() async {
     try {
       final response = await api.dio.get(
-        '/api/predictions/tracking/list',
+        '/api/predictions/honest-tracking/list',
         queryParameters: {'status': _filter},
       );
       final data = response.data;

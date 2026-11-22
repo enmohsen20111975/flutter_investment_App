@@ -14,7 +14,6 @@ import '../api/client.dart';
 import '../widgets/state_view.dart';
 import '../widgets/skeleton_loader.dart';
 import '../widgets/freshness_badge.dart';
-import '../widgets/app_custom_app_bar.dart';
 
 class PredictionPerformanceScreen extends StatefulWidget {
   const PredictionPerformanceScreen({super.key});

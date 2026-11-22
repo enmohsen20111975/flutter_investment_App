@@ -1,20 +1,16 @@
 // ============================================================================
-// مساعد الاستثمار Flutter - Radar & Explosive Hub Screen
-// يجمع بين:
-//   - صائد الأسهم الانفجارية (Hunter)
-//   - رادار السيولة والميكرز (Radar)
-//   - حالة السوق (Market Regime) — DEFENSIVE/NORMAL/AGGRESSIVE
-//   - رادار الخروج (Exit Radar) — 5 مسارات خروج
-//   - الرادار الموحّد (Multi-Market Radar) — 7 أسواق في لوحة واحدة
+// مساعد الاستثمار Flutter - Radar Hub Screen (التبويب الثاني: الرادار)
+// 3 أقسام واضحة:
+//   A. المضارب الحي (SPECULATIVE_LIVE)
+//   B. رادار السيولة (/api/maker-radar?market={activeMarket})
+//   C. دورة الفرصة (/api/opportunity-radar?market={activeMarket}&stage=ALL)
 // ============================================================================
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
-import 'hunter_screen.dart';
+import 'speculative_live_screen.dart';
 import 'radar_screen.dart';
-import 'market_regime_screen.dart';
-import 'exit_radar_screen.dart';
-import 'multi_market_radar_screen.dart';
+import 'opportunity_radar_screen.dart';
 
 class RadarHubScreen extends StatefulWidget {
   final int marketVersion;
@@ -36,24 +32,16 @@ class _RadarHubScreenState extends State<RadarHubScreen>
 
   static const _tabs = <_HubTab>[
     _HubTab(
-      label: 'الانفجارية',
-      icon: Icons.local_fire_department_rounded,
+      label: 'المضارب الحي',
+      icon: Icons.bolt_rounded,
     ),
     _HubTab(
       label: 'رادار السيولة',
       icon: Icons.radar_rounded,
     ),
     _HubTab(
-      label: 'حالة السوق',
-      icon: Icons.shield_moon_outlined,
-    ),
-    _HubTab(
-      label: 'رادار الخروج',
-      icon: Icons.logout_outlined,
-    ),
-    _HubTab(
-      label: 'الرادار الموحّد',
-      icon: Icons.public,
+      label: 'دورة الفرصة',
+      icon: Icons.timeline_rounded,
     ),
   ];
 
@@ -126,11 +114,9 @@ class _RadarHubScreenState extends State<RadarHubScreen>
         body: TabBarView(
           controller: _tabController,
           children: [
-            HunterScreen(marketVersion: widget.marketVersion),
-            const RadarScreen(),
-            const MarketRegimeScreen(),
-            const ExitRadarScreen(),
-            const MultiMarketRadarScreen(),
+            SpeculativeLiveScreen(marketVersion: widget.marketVersion),
+            RadarScreen(marketVersion: widget.marketVersion),
+            OpportunityRadarScreen(marketVersion: widget.marketVersion),
           ],
         ),
       ),

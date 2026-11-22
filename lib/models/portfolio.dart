@@ -11,11 +11,13 @@ class PortfolioPosition {
   final String? stockName;
   final int shares;
   final double avgCost;
-  final double currentPrice;
-  final double marketValue;
+  final double? currentPrice;
+  final String priceStatus; // 'real' | 'stale' | 'unavailable'
+  final String? priceUpdatedAt;
+  final double? marketValue;
   final double costBasis;
-  final double unrealizedPnl;
-  final double unrealizedPnlPercent;
+  final double? unrealizedPnl;
+  final double? unrealizedPnlPercent;
   final String? sector;
   final String? status;
   final String? statusAr;
@@ -33,11 +35,13 @@ class PortfolioPosition {
     this.stockName,
     required this.shares,
     required this.avgCost,
-    required this.currentPrice,
-    required this.marketValue,
+    this.currentPrice,
+    this.priceStatus = 'unavailable',
+    this.priceUpdatedAt,
+    this.marketValue,
     required this.costBasis,
-    required this.unrealizedPnl,
-    required this.unrealizedPnlPercent,
+    this.unrealizedPnl,
+    this.unrealizedPnlPercent,
     this.sector,
     this.status,
     this.statusAr,
@@ -52,31 +56,57 @@ class PortfolioPosition {
   String get ticker => stockSymbol;
   double get avgPrice => avgCost;
   int get quantity => shares;
+  bool get hasValidPrice => currentPrice != null && currentPrice! > 0;
 
   factory PortfolioPosition.fromJson(Map<String, dynamic> json) {
-    // Handle both old and new API response formats
-    final ticker = json['stock_ticker'] ?? json['stock_symbol'] ?? json['ticker'] ?? '';
-    final quantity = parseInt(json['quantity'] ?? json['shares'] ?? json['weight_grams']) ?? 0;
-    final avgBuyPrice = parseDouble(json['avg_buy_price'] ?? json['avg_cost'] ?? json['purchase_price_per_gram']) ?? 0;
-    final currentPrice = parseDouble(json['current_price']) ?? 0;
+    final ticker =
+        (json['stock_ticker'] ?? json['stock_symbol'] ?? json['ticker'] ?? json['symbol'] ?? '')
+            .toString();
+    final quantity =
+        parseInt(json['quantity'] ?? json['shares'] ?? json['weight_grams']) ?? 0;
+    final avgBuyPrice =
+        parseDouble(json['avg_buy_price'] ?? json['avg_cost'] ?? json['avg_price'] ?? json['purchase_price'] ?? json['purchase_price_per_gram']) ??
+            0;
+    final rawCurrentPrice = parseDouble(json['current_price']);
+    final currentPrice = (rawCurrentPrice != null && rawCurrentPrice > 0) ? rawCurrentPrice : null;
+
+    final rawStatus = json['price_status']?.toString();
+    final priceStatus = rawStatus ??
+        (currentPrice != null ? 'real' : 'unavailable');
+
+    final costBasis = parseDouble(json['cost_basis'] ?? json['cost']) ?? (quantity * avgBuyPrice);
+    final rawMarketValue = parseDouble(json['market_value'] ?? json['value']);
+    final marketValue = currentPrice != null
+        ? (rawMarketValue ?? (quantity * currentPrice))
+        : null;
+    final rawPnl = parseDouble(json['unrealized_pnl'] ?? json['pnl']);
+    final unrealizedPnl = currentPrice != null
+        ? (rawPnl ?? (marketValue! - costBasis))
+        : null;
+    final rawPnlPct = parseDouble(json['unrealized_pnl_percent'] ?? json['pnl_percent']);
+    final unrealizedPnlPercent = (currentPrice != null && costBasis > 0)
+        ? (rawPnlPct ?? ((unrealizedPnl! / costBasis) * 100))
+        : null;
 
     return PortfolioPosition(
       id: json['id']?.toString() ?? '',
-      type: json['type'] ?? 'stock',
+      type: (json['type'] ?? json['asset_type'])?.toString() ?? 'stock',
       stockSymbol: ticker,
-      stockName: json['stock_name'] ?? json['name'] ?? ticker,
+      stockName: (json['stock_name'] ?? json['name'])?.toString() ?? ticker,
       shares: quantity,
       avgCost: avgBuyPrice,
       currentPrice: currentPrice,
-      marketValue: parseDouble(json['market_value']) ?? (quantity * currentPrice),
-      costBasis: parseDouble(json['cost_basis']) ?? (quantity * avgBuyPrice),
-      unrealizedPnl: parseDouble(json['unrealized_pnl']) ?? 0,
-      unrealizedPnlPercent: parseDouble(json['unrealized_pnl_percent']) ?? 0,
-      sector: json['sector'],
-      status: json['status'],
-      statusAr: json['status_ar'],
-      notes: json['notes'],
-      addedAt: json['added_at'],
+      priceStatus: priceStatus,
+      priceUpdatedAt: json['price_updated_at']?.toString(),
+      marketValue: marketValue,
+      costBasis: costBasis,
+      unrealizedPnl: unrealizedPnl,
+      unrealizedPnlPercent: unrealizedPnlPercent,
+      sector: json['sector']?.toString(),
+      status: json['status']?.toString(),
+      statusAr: json['status_ar']?.toString(),
+      notes: json['notes']?.toString(),
+      addedAt: (json['added_at'] ?? json['created_at'])?.toString(),
       targetPrice: parseDouble(json['target_price']),
       target2: parseDouble(json['target2']),
       target3: parseDouble(json['target3']),
@@ -88,9 +118,12 @@ class PortfolioPosition {
 class PortfolioSummary {
   final int totalPositions;
   final double totalCostBasis;
-  final double totalMarketValue;
-  final double totalUnrealizedPnl;
-  final double totalUnrealizedPnlPercent;
+  final double? totalMarketValue;
+  final double? knownMarketValue;
+  final double? totalUnrealizedPnl;
+  final double? totalUnrealizedPnlPercent;
+  final bool hasIncompletePrices;
+  final int? pricedCount;
   final int? stocksCount;
   final int? goldItems;
   final int? certificatesCount;
@@ -101,9 +134,12 @@ class PortfolioSummary {
   PortfolioSummary({
     required this.totalPositions,
     required this.totalCostBasis,
-    required this.totalMarketValue,
-    required this.totalUnrealizedPnl,
-    required this.totalUnrealizedPnlPercent,
+    this.totalMarketValue,
+    this.knownMarketValue,
+    this.totalUnrealizedPnl,
+    this.totalUnrealizedPnlPercent,
+    this.hasIncompletePrices = false,
+    this.pricedCount,
     this.stocksCount,
     this.goldItems,
     this.certificatesCount,
@@ -112,19 +148,29 @@ class PortfolioSummary {
     this.losingPositions,
   });
 
-  factory PortfolioSummary.fromJson(Map<String, dynamic> json) => PortfolioSummary(
-        totalPositions: parseInt(json['total_positions'] ?? json['total_items']) ?? 0,
-        totalCostBasis: parseDouble(json['total_cost_basis'] ?? json['total_invested']) ?? 0,
-        totalMarketValue: parseDouble(json['total_market_value']) ?? 0,
-        totalUnrealizedPnl: parseDouble(json['total_unrealized_pnl']) ?? 0,
-        totalUnrealizedPnlPercent: parseDouble(json['total_unrealized_pnl_percent']) ?? 0,
-        stocksCount: parseInt(json['stocks_count']),
-        goldItems: parseInt(json['gold_items']),
-        certificatesCount: parseInt(json['certificates_count']),
-        fundsCount: parseInt(json['funds_count']),
-        winningPositions: parseInt(json['winning_positions']),
-        losingPositions: parseInt(json['losing_positions']),
-      );
+  factory PortfolioSummary.fromJson(Map<String, dynamic> json) {
+    final hasIncomplete = parseBool(json['has_incomplete_prices']) ?? false;
+    final rawTotalValue = parseDouble(json['total_market_value'] ?? json['total_value']);
+    final rawPnl = parseDouble(json['total_unrealized_pnl'] ?? json['total_pnl']);
+    final rawPnlPct = parseDouble(json['total_unrealized_pnl_percent'] ?? json['total_pnl_percent']);
+
+    return PortfolioSummary(
+      totalPositions: parseInt(json['total_positions'] ?? json['total_items'] ?? json['items_count']) ?? 0,
+      totalCostBasis: parseDouble(json['total_cost_basis'] ?? json['total_invested'] ?? json['total_cost']) ?? 0,
+      totalMarketValue: hasIncomplete ? null : rawTotalValue,
+      knownMarketValue: parseDouble(json['known_market_value']) ?? rawTotalValue,
+      totalUnrealizedPnl: hasIncomplete ? null : rawPnl,
+      totalUnrealizedPnlPercent: hasIncomplete ? null : rawPnlPct,
+      hasIncompletePrices: hasIncomplete,
+      pricedCount: parseInt(json['priced_count']),
+      stocksCount: parseInt(json['stocks_count']),
+      goldItems: parseInt(json['gold_items']),
+      certificatesCount: parseInt(json['certificates_count']),
+      fundsCount: parseInt(json['funds_count']),
+      winningPositions: parseInt(json['winning_positions']),
+      losingPositions: parseInt(json['losing_positions']),
+    );
+  }
 }
 
 class PortfolioResponse {
@@ -157,8 +203,8 @@ class PortfolioResponse {
         ? Map<String, dynamic>.from(portfolioObj)
         : actualData;
 
-    // Parse positions (stocks only)
-    final rawPositions = portfolioData['positions'] ?? actualData['positions'];
+    // Parse positions (stocks only — supports positions or holdings)
+    final rawPositions = portfolioData['positions'] ?? portfolioData['holdings'] ?? actualData['positions'];
     if (rawPositions is List) {
       positionsList = rawPositions
           .map((e) => e is Map ? PortfolioPosition.fromJson(Map<String, dynamic>.from(e)) : null)
@@ -167,8 +213,8 @@ class PortfolioResponse {
           .toList();
     }
 
-    // Parse items (all assets) — check portfolio.items first, then data.items
-    final rawItems = portfolioData['items'] ?? actualData['items'];
+    // Parse items (all assets) — check portfolio.items / portfolio.holdings first, then data.items
+    final rawItems = portfolioData['items'] ?? portfolioData['holdings'] ?? actualData['items'];
     if (rawItems is List) {
       allItemsList = rawItems
           .map((e) => e is Map ? PortfolioPosition.fromJson(Map<String, dynamic>.from(e)) : null)
@@ -199,7 +245,10 @@ class PortfolioResponse {
       }
     }
 
-    final rawSummary = actualData['summary'];
+    final rawSummary = actualData['summary'] ??
+        ((portfolioData['total_cost'] != null || portfolioData['items_count'] != null)
+            ? portfolioData
+            : null);
     return PortfolioResponse(
       success: parseBool(json['success']) ?? true,
       positions: positionsList,

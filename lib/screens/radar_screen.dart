@@ -14,45 +14,51 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api/client.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/empty_state_widget.dart';
 import 'stock_history_screen.dart';
 
-// ─── Provider: Radar Data ─────────────────────────────────────────────────
+// ─── Provider: Radar Data (Active Market Aware) ───────────────────────────
 final radarDataProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final prefs = await SharedPreferences.getInstance();
+  final market = (prefs.getString('active_market') ?? 'EGX').toUpperCase();
   final api = GLMApiClient.instance;
-  final data = await api.getMakerRadar(market: 'EGX');
+  final data = await api.getMakerRadar(market: market);
   if (data.isEmpty) {
-    // لو الـ cache مفيش، حرّك الـ warmup
-    await api.warmupMakerRadar(market: 'EGX');
-    // انتظر شوية وجيب تاني
+    await api.warmupMakerRadar(market: market);
     await Future.delayed(const Duration(seconds: 2));
-    return api.getMakerRadar(market: 'EGX');
+    return api.getMakerRadar(market: market);
   }
   return data;
 });
 
 class RadarScreen extends ConsumerStatefulWidget {
-  const RadarScreen({super.key});
+  final int marketVersion;
+  const RadarScreen({super.key, this.marketVersion = 0});
 
   @override
   ConsumerState<RadarScreen> createState() => _RadarScreenState();
 }
 
-class _RadarScreenState extends ConsumerState<RadarScreen> with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _RadarScreenState extends ConsumerState<RadarScreen> {
+  int _selectedCategory = 0;
+
+  static const _categories = <String>[
+    '🏆 الأعلى انفجار',
+    '💥 Surge',
+    '🚀 Pre-Surge',
+    '🎯 Quiet',
+    '⚡ Early Break',
+  ];
 
   @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 5, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+  void didUpdateWidget(covariant RadarScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.marketVersion != widget.marketVersion) {
+      ref.invalidate(radarDataProvider);
+    }
   }
 
   @override
@@ -60,27 +66,6 @@ class _RadarScreenState extends ConsumerState<RadarScreen> with SingleTickerProv
     final radarAsync = ref.watch(radarDataProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('رادار السيولة والميكرز'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => ref.refresh(radarDataProvider),
-            tooltip: 'تحديث',
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabs: const [
-            Tab(text: '🏆 الأعلى انفجار', icon: Icon(Icons.local_fire_department, size: 16)),
-            Tab(text: '💥 Surge', icon: Icon(Icons.bolt, size: 16)),
-            Tab(text: '🚀 Pre-Surge', icon: Icon(Icons.rocket_launch, size: 16)),
-            Tab(text: '🎯 Quiet', icon: Icon(Icons.visibility, size: 16)),
-            Tab(text: '⚡ Early Break', icon: Icon(Icons.trending_up, size: 16)),
-          ],
-        ),
-      ),
       body: radarAsync.when(
         loading: () => const LoadingWidget(message: 'جارٍ تحميل بيانات الرادار...'),
         error: (e, st) => Center(
@@ -133,19 +118,46 @@ class _RadarScreenState extends ConsumerState<RadarScreen> with SingleTickerProv
             'warmup_running': data['warmup_running'] ?? false,
           };
 
+          final lists = [
+            topExplosions,
+            surgeDetector,
+            preSurge,
+            quiet,
+            earlyBreak,
+          ];
+          final activeList = lists[_selectedCategory.clamp(0, lists.length - 1)];
+
           return Column(
             children: [
               _buildSummaryBar(summary),
+              SizedBox(
+                height: 44,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  itemCount: _categories.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  itemBuilder: (context, idx) {
+                    final selected = _selectedCategory == idx;
+                    return ChoiceChip(
+                      label: Text(
+                        '${_categories[idx]} (${lists[idx].length})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: selected ? Colors.black : Colors.white70,
+                        ),
+                      ),
+                      selected: selected,
+                      onSelected: (_) => setState(() => _selectedCategory = idx),
+                    );
+                  },
+                ),
+              ),
               Expanded(
-                child: TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildStockList(topExplosions, isTopExplosion: true),
-                    _buildStockList(surgeDetector),
-                    _buildStockList(preSurge),
-                    _buildStockList(quiet),
-                    _buildStockList(earlyBreak),
-                  ],
+                child: _buildStockList(
+                  activeList,
+                  isTopExplosion: _selectedCategory == 0,
                 ),
               ),
             ],

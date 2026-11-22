@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'local_database.dart';
 import '../models/types.dart';
+import '../models/radar_models.dart';
 import 'cache_manager.dart';
 import '../services/subscription_service.dart';
 import '../services/request_throttle_service.dart';
@@ -32,8 +33,8 @@ class GLMApiClient {
     // Default Dio - standard requests
     _dio = Dio(BaseOptions(
       baseUrl: _baseUrl,
-      connectTimeout: const Duration(seconds: 7),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 25),
+      receiveTimeout: const Duration(seconds: 45),
     ));
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
@@ -89,8 +90,8 @@ class GLMApiClient {
     // Chart Dio - for chart data
     _chartDio = Dio(BaseOptions(
       baseUrl: _baseUrl,
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 25),
+      receiveTimeout: const Duration(seconds: 35),
     ));
     _chartDio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
@@ -223,22 +224,42 @@ class GLMApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> updateProfile({String? phone}) async {
+  Future<Map<String, dynamic>> updateProfile({
+    String? phone,
+    String? name,
+    String? username,
+    String? image,
+    String? defaultRiskTolerance,
+  }) async {
     try {
-      final response = await _dio.put('/api/auth/profile', data: {
-        if (phone != null) 'phone': phone,
-      });
+      final remoteData = <String, dynamic>{
+        if (name != null) 'name': name,
+        if (username != null) 'username': username,
+        if (image != null) 'image': image,
+        if (defaultRiskTolerance != null)
+          'default_risk_tolerance': defaultRiskTolerance,
+      };
+
+      Map<String, dynamic> responseData = {'success': true};
+      if (remoteData.isNotEmpty) {
+        final response = await _dio.put('/api/auth/profile', data: remoteData);
+        if (response.data is Map<String, dynamic>) {
+          responseData = response.data;
+        }
+      }
+
       final user = await getUser();
       if (user != null) {
         final updatedUser = User(
           id: user.id,
           email: user.email,
-          username: user.username,
-          name: user.name,
-          image: user.image,
+          username: username ?? user.username,
+          name: name ?? user.name,
+          image: image ?? user.image,
           isAdmin: user.isAdmin,
           subscriptionTier: user.subscriptionTier,
-          defaultRiskTolerance: user.defaultRiskTolerance,
+          defaultRiskTolerance:
+              defaultRiskTolerance ?? user.defaultRiskTolerance,
           phone: phone ?? user.phone,
           isActive: user.isActive,
           emailVerified: user.emailVerified,
@@ -247,7 +268,7 @@ class GLMApiClient {
         );
         await _saveUserData(updatedUser);
       }
-      return response.data;
+      return responseData;
     } catch (e) {
       debugPrint('[API] updateProfile failed: $e');
       final user = await getUser();
@@ -255,12 +276,13 @@ class GLMApiClient {
         final updatedUser = User(
           id: user.id,
           email: user.email,
-          username: user.username,
-          name: user.name,
-          image: user.image,
+          username: username ?? user.username,
+          name: name ?? user.name,
+          image: image ?? user.image,
           isAdmin: user.isAdmin,
           subscriptionTier: user.subscriptionTier,
-          defaultRiskTolerance: user.defaultRiskTolerance,
+          defaultRiskTolerance:
+              defaultRiskTolerance ?? user.defaultRiskTolerance,
           phone: phone ?? user.phone,
           isActive: user.isActive,
           emailVerified: user.emailVerified,
@@ -268,7 +290,7 @@ class GLMApiClient {
           createdAt: user.createdAt,
         );
         await _saveUserData(updatedUser);
-        return {'success': true, 'message': 'تم تحديث الهاتف محلياً'};
+        return {'success': true, 'message': 'تم حفظ البيانات محلياً'};
       }
       return {'success': false, 'error': e.toString()};
     }
@@ -448,7 +470,7 @@ class GLMApiClient {
       key: cacheKey,
       fetcher: () async {
         final data = await _dio.get(
-          '/api/stocks/movement-classification',
+          '/api/market/top-movers',
           queryParameters: {if (market != null) 'market': market},
         );
         return data.data is Map<String, dynamic>
@@ -1144,20 +1166,6 @@ class GLMApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> getMorningReports() async {
-    return _cachedMap(
-      key: 'morning_reports',
-      ttl: ApiCacheManager.defaultTtl,
-      fetcher: () async {
-        final response = await _dio.get('/api/reports/morning');
-        return response.data is Map<String, dynamic>
-            ? response.data
-            : Map<String, dynamic>.from(response.data as Map);
-      },
-      fallback: (_) => <String, dynamic>{},
-    );
-  }
-
   Future<Map<String, dynamic>> getLiveAnalysis() async {
     return _cachedMap(
       key: 'live_analysis',
@@ -1412,9 +1420,28 @@ class GLMApiClient {
   Future<Map<String, dynamic>> getCryptoOHLC(
       {required String coinId, required int days}) async {
     try {
-      final response = await _dio.get('/api/crypto/ohlc',
-          queryParameters: {'coin_id': coinId, 'days': days});
-      return response.data;
+      final response = await _dio.get(
+        '/api/crypto/${Uri.encodeComponent(coinId)}/history',
+        queryParameters: {'days': days},
+      );
+      final raw = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      if (raw['ohlcv'] == null && raw['prices'] is List) {
+        final prices = raw['prices'] as List;
+        raw['ohlcv'] = prices.whereType<List>().where((p) => p.length >= 2).map((p) {
+          final ts = p[0];
+          final price = (p[1] as num).toDouble();
+          return <String, dynamic>{
+            'timestamp': ts,
+            'open': price,
+            'high': price,
+            'low': price,
+            'close': price,
+          };
+        }).toList();
+      }
+      return raw;
     } on DioException catch (e) {
       if (e.response?.statusCode == 401 || e.response?.statusCode == 404) {
         debugPrint(
@@ -1459,9 +1486,15 @@ class GLMApiClient {
     return getMobilePredictions();
   }
 
-  Future<List<dynamic>> getMobilePredictions(
-      {int? limit, String? status}) async {
-    final cacheKey = 'mobile_predictions_${limit ?? 'all'}_${status ?? 'all'}';
+  Future<List<dynamic>> getMobilePredictions({
+    int? limit,
+    String? status,
+    String? market,
+    String? persona,
+    String? track,
+  }) async {
+    final cacheKey =
+        'mobile_predictions_${market ?? 'EGX'}_${track ?? 'all'}_${persona ?? 'all'}_${limit ?? 'all'}_${status ?? 'all'}';
     return _cachedList(
       key: cacheKey,
       ttl: const Duration(minutes: 3),
@@ -1469,6 +1502,9 @@ class GLMApiClient {
         final queryParams = <String, dynamic>{};
         if (limit != null) queryParams['limit'] = limit;
         if (status != null) queryParams['status'] = status;
+        if (market != null && market.isNotEmpty) queryParams['market'] = market;
+        if (persona != null && persona.isNotEmpty) queryParams['persona'] = persona;
+        if (track != null && track.isNotEmpty) queryParams['track'] = track;
         final response = await _aiDio.get(
           '/api/mobile/predictions',
           queryParameters: queryParams,
@@ -1823,7 +1859,7 @@ class GLMApiClient {
       // This caused a Dart compile error and made the method dead code.
       // Now: uses /api/stocks/[ticker]/unified with proper queryParameters.
       final response = await _dio.get(
-        '/api/stocks/\$ticker/unified',
+        '/api/stocks/$ticker/unified',
         queryParameters: {
           'market': market,
           'persona': persona,
@@ -1833,7 +1869,7 @@ class GLMApiClient {
           ? response.data
           : Map<String, dynamic>.from(response.data as Map);
     } catch (e) {
-      debugPrint('[API] getMaestroAnalysis failed: \$e');
+      debugPrint('[API] getMaestroAnalysis failed: $e');
       return {};
     }
   }
@@ -2244,11 +2280,31 @@ class GLMApiClient {
 
   Future<Map<String, dynamic>> markNotificationRead(String id) async {
     try {
-      final response =
-          await _dio.post('/api/mobile/notifications', data: {'id': id});
-      return response.data;
+      final cleanId = id.replaceAll(RegExp(r'^n_'), '');
+      final numId = int.tryParse(cleanId);
+      final response = await _dio.post('/api/mobile/notifications', data: {
+        'notification_id': numId ?? cleanId,
+        'id': id,
+      });
+      return response.data is Map<String, dynamic>
+          ? response.data
+          : Map<String, dynamic>.from(response.data as Map);
     } catch (e) {
       debugPrint('[API] markNotificationRead failed: $e');
+      return {};
+    }
+  }
+
+  Future<Map<String, dynamic>> markAllNotificationsRead() async {
+    try {
+      final response = await _dio.post('/api/mobile/notifications', data: {
+        'mark_all_read': true,
+      });
+      return response.data is Map<String, dynamic>
+          ? response.data
+          : Map<String, dynamic>.from(response.data as Map);
+    } catch (e) {
+      debugPrint('[API] markAllNotificationsRead failed: $e');
       return {};
     }
   }
@@ -2339,14 +2395,21 @@ class GLMApiClient {
       ttl: const Duration(minutes: 3),
       fallback: (_) => <String, dynamic>{'top_candidates': <dynamic>[]},
       fetcher: () async {
-        final queryParams = <String, dynamic>{'top': limit};
+        final queryParams = <String, dynamic>{'limit': limit};
         if (market != null && market != 'ALL') queryParams['market'] = market;
         final response = await _dio.get(
-          '/api/explosive/hunt',
+          '/api/explosive',
           queryParameters: queryParams,
         );
         if (response.data is Map) {
-          return Map<String, dynamic>.from(response.data as Map);
+          final map = Map<String, dynamic>.from(response.data as Map);
+          if (map['top_candidates'] == null) {
+            map['top_candidates'] = map['data'] ??
+                map['results'] ??
+                map['top_explosive'] ??
+                <dynamic>[];
+          }
+          return map;
         }
         if (response.data is List) {
           return <String, dynamic>{
@@ -2383,13 +2446,15 @@ class GLMApiClient {
     try {
       final response = await _dio.get('/api/mobile/news');
       if (response.data is List) return response.data;
-      return response.data['news'] ??
+      final news = response.data['news'] ??
           response.data['articles'] ??
           response.data['data'] ??
           [];
+      if (news is List && news.isNotEmpty) return news;
+      return await getLatestNews();
     } catch (e) {
-      debugPrint('[API] getMobileNews failed: $e');
-      return [];
+      debugPrint('[API] getMobileNews failed (falling back to getLatestNews): $e');
+      return await getLatestNews();
     }
   }
 
@@ -2509,9 +2574,11 @@ class GLMApiClient {
   Future<Map<String, dynamic>> getMobileZakat(
       Map<String, dynamic> params) async {
     try {
-      final response = await _dio.get('/api/mobile/zakat-calculator',
-          queryParameters: params);
-      return response.data;
+      final response =
+          await _dio.post('/api/zakat/calculate', data: params);
+      return response.data is Map<String, dynamic>
+          ? response.data
+          : Map<String, dynamic>.from(response.data as Map);
     } catch (e) {
       debugPrint('[API] getMobileZakat failed: $e');
       return {};
@@ -3267,26 +3334,28 @@ class GLMApiClient {
         final quantity = pos.quantity;
         if (avgPrice <= 0 || quantity <= 0) continue;
 
-        // اجيب السعر الحالي
-        double currentPrice = 0;
-        try {
-          final stockRes = await _dio.get(
-            '/api/mobile/stocks/$ticker',
-            options: Options(
-              headers: {'Cache-Control': 'no-cache'},
-              sendTimeout: const Duration(seconds: 3),
-              receiveTimeout: const Duration(seconds: 3),
-            ),
-          );
-          if (stockRes.data is Map) {
-            currentPrice = (stockRes.data['price'] ??
-                    stockRes.data['data']?['price'] ??
-                    stockRes.data['currentPrice'] ??
-                    0)
-                .toDouble();
+        // استخدم السعر الحالي المحمّل مسبقاً مع المحفظة مباشرة لتجنب تكرار الطلبات وتجميد الشبكة
+        double currentPrice = pos.currentPrice ?? 0;
+        if (currentPrice <= 0) {
+          try {
+            final stockRes = await _dio.get(
+              '/api/stocks/$ticker',
+              options: Options(
+                headers: {'Cache-Control': 'no-cache'},
+                sendTimeout: const Duration(seconds: 10),
+                receiveTimeout: const Duration(seconds: 15),
+              ),
+            );
+            if (stockRes.data is Map) {
+              currentPrice = (stockRes.data['price'] ??
+                      stockRes.data['data']?['price'] ??
+                      stockRes.data['currentPrice'] ??
+                      0)
+                  .toDouble();
+            }
+          } catch (_) {
+            continue;
           }
-        } catch (_) {
-          continue;
         }
         if (currentPrice <= 0) continue;
 
@@ -3588,13 +3657,106 @@ class GLMApiClient {
         '/api/maker-radar',
         queryParameters: {'market': market},
       );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
+      final raw = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{'data': response.data};
+      return _normalizeMakerRadar(raw, market: market);
     } catch (e) {
       debugPrint('[API] getMakerRadar($market) failed: $e');
       return {};
     }
+  }
+
+  Map<String, dynamic> _normalizeMakerRadar(
+    Map<String, dynamic> raw, {
+    required String market,
+  }) {
+    if (raw['top_explosions'] is List ||
+        raw['surge_detector_list'] is List ||
+        raw['pre_surge_list'] is List ||
+        raw['quiet_list'] is List) {
+      return raw;
+    }
+    final rawStocks = raw['stocks'] ?? raw['results'];
+    if (rawStocks is! List) return raw;
+
+    final stocks = rawStocks.whereType<Map>().map((item) {
+      final m = Map<String, dynamic>.from(item);
+      final phase = (m['phase'] ?? m['classification'] ?? '').toString().toUpperCase();
+      final isExit = {
+        'DIRTY_DISTRIBUTION',
+        'STEALTH_DISTRIBUTION',
+        'RESISTANCE_REJECTION',
+        'WEAK_DOWNTREND',
+        'RALLY_FADE',
+      }.contains(phase);
+      m['vol_ratio_now'] ??= m['volume_ratio'] ?? 0;
+      m['confidence_score'] ??= m['priority'] ?? m['who_buying_score'] ?? m['volume_score'] ?? 0;
+      m['explosion_score'] ??= m['priority'] ?? m['vcp_score'] ?? 0;
+      m['path'] ??= phase;
+      m['expected'] ??= m['phase_reason'] ?? m['reason'] ?? '';
+      m['signal_type'] ??= isExit ? 'SELL' : 'BUY';
+      return m;
+    }).toList();
+
+    stocks.sort((a, b) =>
+        ((b['priority'] as num?) ?? 0).compareTo((a['priority'] as num?) ?? 0));
+
+    final topExplosions = stocks.where((s) {
+      final p = s['path'].toString();
+      return p == 'DRY_EXPLOSION_READY' ||
+          p == 'VCP_READY' ||
+          p == 'INSTITUTIONAL_INFLOW';
+    }).toList();
+    if (topExplosions.isEmpty) {
+      topExplosions.addAll(
+          stocks.where((s) => s['signal_type'] == 'BUY').take(15));
+    }
+
+    final surgeDetector = stocks.where((s) {
+      final vr = (s['vol_ratio_now'] as num?)?.toDouble() ?? 0;
+      final p = s['path'].toString();
+      return vr >= 1.5 || p == 'LIQUIDITY_SWEEP' || p == 'INSTITUTIONAL_INFLOW';
+    }).toList();
+
+    final preSurge = stocks.where((s) {
+      final p = s['path'].toString();
+      return p == 'DRY_EXPLOSION_READY' ||
+          p == 'VCP_READY' ||
+          p == 'VWAP_RECLAIM';
+    }).toList();
+
+    final quiet = stocks.where((s) {
+      final p = s['path'].toString();
+      return p == 'ACCUMULATION_CONFIRMED' ||
+          p == 'RANGE_CONSOLIDATION' ||
+          p == 'LIQUIDITY_DROUGHT';
+    }).toList();
+
+    final earlyBreak = stocks.where((s) {
+      final p = s['path'].toString();
+      return p == 'EARLY_ACCUMULATION' || p == 'VWAP_RECLAIM';
+    }).toList();
+
+    final summary = raw['summary'] is Map ? raw['summary'] as Map : const {};
+    return <String, dynamic>{
+      ...raw,
+      'success': raw['success'] ?? true,
+      'market': raw['market'] ?? market,
+      'total_scanned': raw['scanned_count'] ?? summary['scanned_count'] ?? stocks.length,
+      'under_microscope_count': stocks.where((s) => s['signal_type'] == 'BUY').length,
+      'explosive_count': topExplosions.length,
+      'top_explosions_count': topExplosions.length,
+      'surge_detector_count': surgeDetector.length,
+      'pre_surge_count': preSurge.length,
+      'quiet_count': quiet.length,
+      'early_break_count': earlyBreak.length,
+      'top_explosions': topExplosions,
+      'surge_detector_list': surgeDetector,
+      'pre_surge_list': preSurge,
+      'quiet_list': quiet,
+      'early_break_list': earlyBreak,
+    };
   }
 
   /// POST /api/maker-radar/warmup?market=EGX
@@ -4254,9 +4416,44 @@ class GLMApiClient {
   Future<Map<String, dynamic>> getExitRadar({String market = 'EGX'}) async {
     try {
       final response = await _dio.get('/api/maker-radar/exit-radar', queryParameters: {'market': market});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
+      final raw = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{'data': response.data};
+      if (raw['paths'] == null && raw['exit_paths'] == null) {
+        final rawStocks = raw['stocks'] ?? raw['results'];
+        if (rawStocks is List) {
+          final paths = <String, List<Map<String, dynamic>>>{
+            'X1': [],
+            'X2': [],
+            'X3': [],
+            'X4': [],
+            'X5': [],
+          };
+          for (final item in rawStocks.whereType<Map>()) {
+            final s = Map<String, dynamic>.from(item);
+            final phase = (s['phase'] ?? s['classification'] ?? '').toString().toUpperCase();
+            final chg = (s['change_percent'] as num?)?.toDouble() ?? 0;
+            final upperWick = (s['upper_wick_pct'] as num?)?.toDouble() ?? 0;
+            s['price'] ??= s['current_price'];
+            s['reason'] ??= s['phase_reason'] ?? phase;
+            s['strength'] ??= s['priority'] ?? s['volume_score'];
+            if (phase == 'RALLY_FADE') {
+              paths['X1']!.add(s);
+            } else if (phase == 'STEALTH_DISTRIBUTION' || phase == 'DIRTY_DISTRIBUTION') {
+              paths['X2']!.add(s);
+            } else if (phase == 'LIQUIDITY_SWEEP' && (chg < 0 || upperWick > 40)) {
+              paths['X3']!.add(s);
+            } else if (phase == 'WEAK_DOWNTREND') {
+              paths['X4']!.add(s);
+            } else if (phase == 'RESISTANCE_REJECTION' || phase == 'SUSPICIOUS_WATCH') {
+              paths['X5']!.add(s);
+            }
+          }
+          raw['paths'] = paths;
+          raw['updated_at'] ??= raw['persisted_at'] ?? raw['decision_date'];
+        }
+      }
+      return raw;
     } on DioException catch (e) {
       // Preserve 403 body so caller can detect EXIT_RADAR_LOCKED + upgradeUrl.
       final body = e.response?.data;
@@ -4277,9 +4474,88 @@ class GLMApiClient {
   Future<Map<String, dynamic>> getMultiMarketRadar({String markets = 'EGX,US,CRYPTO,GOLD'}) async {
     try {
       final response = await _dio.get('/api/maker-radar/multi-market', queryParameters: {'markets': markets});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
+      final raw = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{'data': response.data};
+      if (raw['markets'] != null || raw['top_picks'] != null) {
+        return raw;
+      }
+
+      // Canonical backend returns single-market liquidity-radar-canon payload.
+      // Fan out per market in parallel so MultiMarketRadarScreen shows all markets + top picks.
+      final marketList = markets
+          .split(',')
+          .map((e) => e.trim().toUpperCase())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final results = await Future.wait(
+        marketList.map((m) async {
+          try {
+            if (m == 'EGX' && (raw['stocks'] is List || raw['results'] is List)) {
+              return MapEntry(m, raw);
+            }
+            final r = await _dio.get(
+              '/api/maker-radar',
+              queryParameters: {'market': m, 'limit': 50},
+            );
+            return MapEntry(
+              m,
+              r.data is Map
+                  ? Map<String, dynamic>.from(r.data as Map)
+                  : <String, dynamic>{},
+            );
+          } catch (_) {
+            return MapEntry(m, <String, dynamic>{});
+          }
+        }),
+      );
+
+      final marketsSummary = <Map<String, dynamic>>[];
+      final allCandidates = <Map<String, dynamic>>[];
+      for (final entry in results) {
+        final m = entry.key;
+        final d = entry.value;
+        final stocks = (d['stocks'] ?? d['results']) is List
+            ? (d['stocks'] ?? d['results']) as List
+            : const <dynamic>[];
+        final regimeObj = d['market_regime'];
+        final regime = regimeObj is Map
+            ? (regimeObj['regime'] ?? regimeObj['current_regime'] ?? 'NORMAL').toString()
+            : (regimeObj?.toString() ?? 'NORMAL');
+        if (stocks.isNotEmpty) {
+          marketsSummary.add({
+            'market': m,
+            'stock_count': d['scanned_count'] ?? stocks.length,
+            'regime': regime,
+          });
+          for (final s in stocks.whereType<Map>()) {
+            final sm = Map<String, dynamic>.from(s);
+            final phase = (sm['phase'] ?? sm['classification'] ?? '').toString().toUpperCase();
+            if (!{
+              'DIRTY_DISTRIBUTION',
+              'STEALTH_DISTRIBUTION',
+              'RESISTANCE_REJECTION',
+              'WEAK_DOWNTREND',
+              'RALLY_FADE',
+            }.contains(phase)) {
+              sm['market'] ??= m;
+              sm['score'] ??= sm['priority'] ?? sm['who_buying_score'] ?? 0;
+              sm['price'] ??= sm['current_price'];
+              sm['signal_type'] ??= phase;
+              allCandidates.add(sm);
+            }
+          }
+        }
+      }
+      allCandidates.sort((a, b) =>
+          ((b['score'] as num?) ?? 0).compareTo((a['score'] as num?) ?? 0));
+
+      return <String, dynamic>{
+        'success': marketsSummary.isNotEmpty || (raw['success'] == true),
+        'markets': marketsSummary,
+        'top_picks': allCandidates.take(5).toList(),
+        'updated_at': raw['persisted_at'] ?? raw['decision_date'] ?? DateTime.now().toIso8601String(),
+      };
     } catch (e) {
       debugPrint('[API] getMultiMarketRadar($markets) failed: $e');
       return {'success': false, 'error': e.toString()};
@@ -4502,6 +4778,129 @@ class GLMApiClient {
     } catch (e) {
       debugPrint('[API] getPersonalizedNews(tickers=${tickers.length},limit=$limit) failed: $e');
       return <dynamic>[];
+    }
+  }
+
+  // ==========================================================================
+  // Reorg Spec Phase 1/3: Speculative Live, Opportunity Radar, Lifecycle & Trade Plan
+  // ==========================================================================
+
+  /// GET /api/mobile/predictions?market={market}&track=speculative_live&persona=gambler
+  Future<List<SpeculativeLiveOpportunity>> getSpeculativeLiveOpportunities({
+    String market = 'EGX',
+    int limit = 20,
+    bool forceRefresh = false,
+  }) async {
+    final cacheKey = 'speculative_live_${market}_$limit';
+    try {
+      final list = await _cachedList(
+        key: cacheKey,
+        ttl: const Duration(minutes: 2),
+        forceRefresh: forceRefresh,
+        fetcher: () async {
+          final response = await _dio.get(
+            '/api/mobile/predictions',
+            queryParameters: {
+              'market': market,
+              'track': 'speculative_live',
+              'persona': 'gambler',
+              'limit': limit,
+            },
+          );
+          if (response.data is List) return response.data as List;
+          if (response.data is Map) {
+            final map = Map<String, dynamic>.from(response.data as Map);
+            final preds = map['predictions'] ?? map['data'];
+            if (preds is List) return preds;
+          }
+          return <dynamic>[];
+        },
+        fallback: (_) => <dynamic>[],
+      );
+      return list
+          .whereType<Map>()
+          .map((e) => SpeculativeLiveOpportunity.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (e) {
+      debugPrint('[API] getSpeculativeLiveOpportunities($market) failed: $e');
+      return [];
+    }
+  }
+
+  /// GET /api/opportunity-radar?market={market}&stage={stage}
+  Future<OpportunityRadarResponse> getOpportunityRadar({
+    String market = 'EGX',
+    String stage = 'ALL',
+    bool forceRefresh = false,
+  }) async {
+    final cacheKey = 'opportunity_radar_${market}_$stage';
+    try {
+      final map = await _cachedMap(
+        key: cacheKey,
+        ttl: const Duration(minutes: 3),
+        forceRefresh: forceRefresh,
+        fetcher: () async {
+          final response = await _dio.get(
+            '/api/opportunity-radar',
+            queryParameters: {'market': market, 'stage': stage},
+          );
+          return response.data is Map
+              ? Map<String, dynamic>.from(response.data as Map)
+              : <String, dynamic>{};
+        },
+        fallback: (_) => <String, dynamic>{'success': false, 'available': false},
+      );
+      return OpportunityRadarResponse.fromJson(map);
+    } catch (e) {
+      debugPrint('[API] getOpportunityRadar($market,$stage) failed: $e');
+      return OpportunityRadarResponse(
+        success: false,
+        available: false,
+        reason: e.toString(),
+        counts: const {},
+        items: const [],
+      );
+    }
+  }
+
+  /// GET /api/stocks/{ticker}/opportunity-lifecycle
+  Future<OpportunityLifecycle> getOpportunityLifecycle(String ticker) async {
+    final cleanTicker = ticker.trim().toUpperCase();
+    try {
+      final response = await _dio.get(
+        '/api/stocks/${Uri.encodeComponent(cleanTicker)}/opportunity-lifecycle',
+      );
+      final map = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      return OpportunityLifecycle.fromJson(map, ticker: cleanTicker);
+    } catch (e) {
+      debugPrint('[API] getOpportunityLifecycle($cleanTicker) failed: $e');
+      return OpportunityLifecycle(
+        available: false,
+        ticker: cleanTicker,
+        eventsTimeline: const [],
+      );
+    }
+  }
+
+  /// GET /api/v2/liquidity-radar/trade-plan?ticker={ticker}&market={market}
+  Future<Map<String, dynamic>> getLiquidityRadarTradePlan({
+    required String ticker,
+    String market = 'EGX',
+  }) async {
+    final cleanTicker = ticker.trim().toUpperCase();
+    try {
+      final response = await _dio.get(
+        '/api/v2/liquidity-radar/trade-plan',
+        queryParameters: {'ticker': cleanTicker, 'market': market},
+      );
+      return response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+    } catch (e) {
+      debugPrint('[API] getLiquidityRadarTradePlan($cleanTicker,$market) failed: $e');
+      return <String, dynamic>{'status': 'UNAVAILABLE'};
     }
   }
 }

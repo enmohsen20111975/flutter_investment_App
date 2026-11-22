@@ -10,7 +10,6 @@ import '../theme/colors.dart';
 import '../api/client.dart';
 import '../widgets/state_view.dart';
 import '../widgets/skeleton_loader.dart';
-import '../widgets/app_custom_app_bar.dart';
 
 class SmartConfluenceScreen extends StatefulWidget {
   const SmartConfluenceScreen({super.key});

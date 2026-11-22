@@ -143,10 +143,7 @@ class _AlertsCenterScreenState extends State<AlertsCenterScreen> {
   Future<void> _markAllRead() async {
     setState(() => _actionLoading = true);
     try {
-      await api.dio.post(
-        '/api/notifications',
-        data: {'mark_all_read': true, 'action': 'mark_all_read'},
-      );
+      await api.markAllNotificationsRead();
       // Optimistic local update
       setState(() {
         for (final it in _items) {
@@ -177,17 +174,12 @@ class _AlertsCenterScreenState extends State<AlertsCenterScreen> {
 
   Future<void> _deleteItem(Map<String, dynamic> item) async {
     final id = item['id']?.toString() ?? '';
-    final kind = item['__kind'];
     final removed = Map<String, dynamic>.from(item);
     setState(() => _items.removeWhere((e) => identical(e, item)));
 
     try {
-      if (kind == 'price_alert') {
-        await api.deleteAlert(id);
-      } else {
-        // Try DELETE /api/notifications/[id]; tolerate failure
-        await api.dio.delete('/api/notifications/$id');
-      }
+      final cleanId = id.replaceAll(RegExp(r'^n_'), '');
+      await api.deleteAlert(cleanId);
       _showSnack('تم الحذف', AppColors.textMuted);
     } catch (e) {
       // Rollback

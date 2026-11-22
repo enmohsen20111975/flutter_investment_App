@@ -11,6 +11,7 @@ import '../api/client.dart';
 import '../api/cache_manager.dart';
 import '../api/local_database.dart';
 import '../models/types.dart';
+import '../models/radar_models.dart';
 import '../widgets/tradingview_chart.dart';
 import '../widgets/tradingview_advanced_chart.dart';
 import '../widgets/upgrade_modal.dart';
@@ -50,7 +51,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 6, vsync: this);
+    _tabController = TabController(length: 7, vsync: this);
     _tabController.addListener(_onTabChanged);
     _refreshDetails();
     _cacheSubscription = ApiCacheManager.instance.updates.where((key) {
@@ -726,6 +727,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                           fontWeight: FontWeight.bold, fontSize: 13),
                       tabs: const [
                         Tab(text: 'نظرة عامة والـ AI'),
+                        Tab(text: 'دورة الفرصة والخطة'),
                         Tab(text: 'التحليل الفني'),
                         Tab(text: 'البيانات والقوائم'),
                         Tab(text: 'عمق السوق'),
@@ -740,6 +742,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 controller: _tabController,
                 children: [
                   _buildOverviewAndAiTab(),
+                  _buildLifecycleAndPlanTab(),
                   _buildTechnicalTab(),
                   _buildFinancialsTab(),
                   _buildOrderBookTab(),
@@ -1968,6 +1971,159 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  Widget _buildLifecycleAndPlanTab() {
+    return FutureBuilder<List<dynamic>>(
+      future: Future.wait([
+        api.getOpportunityLifecycle(widget.ticker),
+        api.getLiquidityRadarTradePlan(ticker: widget.ticker),
+      ]),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.quantumEmerald),
+          );
+        }
+        final lifecycle = snap.data != null
+            ? snap.data![0] as OpportunityLifecycle
+            : OpportunityLifecycle(
+                available: false,
+                ticker: widget.ticker,
+                eventsTimeline: const [],
+              );
+        final tradePlan = snap.data != null
+            ? snap.data![1] as Map<String, dynamic>
+            : <String, dynamic>{};
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.quantumGlass,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.quantumGlassBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'خطة التداول الرسمية (من المحرك)',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15),
+                  ),
+                  const SizedBox(height: 8),
+                  if (tradePlan['reference_entry_price'] == null &&
+                      tradePlan['target_1'] == null)
+                    Text(
+                      tradePlan['message']?.toString() ??
+                          'لا توجد خطة تداول رسمية مفعلة حالياً لهذا السهم.',
+                      style: const TextStyle(color: Colors.white60, fontSize: 12),
+                    )
+                  else ...[
+                    _buildDataRow(
+                      'الإشارة',
+                      tradePlan['signal']?.toString() ?? '—',
+                    ),
+                    _buildDataRow(
+                      'سعر الدخول المرجعي',
+                      '${tradePlan['reference_entry_price'] ?? '—'}',
+                    ),
+                    _buildDataRow(
+                      'الهدف الأول',
+                      '${tradePlan['target_1'] ?? '—'}',
+                    ),
+                    _buildDataRow(
+                      'الهدف الثاني',
+                      '${tradePlan['target_2'] ?? '—'}',
+                    ),
+                    _buildDataRow(
+                      'وقف الخسارة',
+                      '${tradePlan['stop_loss'] ?? '—'}',
+                    ),
+                    _buildDataRow(
+                      'العائد / المخاطرة',
+                      '${tradePlan['risk_reward_to_target_1'] ?? '—'}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.quantumGlass,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.quantumGlassBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'دورة حياة الفرصة',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15),
+                  ),
+                  const SizedBox(height: 8),
+                  if (!lifecycle.available)
+                    const Text(
+                      'لا تتوفر بيانات دورة حياة مسجلة لهذا السهم حالياً.',
+                      style: TextStyle(color: Colors.white60, fontSize: 12),
+                    )
+                  else ...[
+                    _buildDataRow(
+                      'مرحلة الاكتشاف',
+                      lifecycle.discoveryState ?? '—',
+                    ),
+                    _buildDataRow(
+                      'حالة الإشارة',
+                      lifecycle.signalState ?? '—',
+                    ),
+                    if (lifecycle.eventsTimeline.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'الخط الزمني للأحداث (Timeline)',
+                        style: TextStyle(
+                            color: AppColors.quantumGold,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13),
+                      ),
+                      const SizedBox(height: 6),
+                      ...lifecycle.eventsTimeline.take(15).map((ev) => Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.circle,
+                                    size: 7, color: AppColors.quantumEmerald),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${ev['event_type'] ?? ev['to_state'] ?? ev['state'] ?? 'حدث'}'
+                                    '${ev['created_at'] != null ? ' • ${ev['created_at']}' : ''}',
+                                    style: const TextStyle(
+                                        color: Colors.white70, fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
         );
       },
     );

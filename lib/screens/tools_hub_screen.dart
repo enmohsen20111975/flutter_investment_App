@@ -10,15 +10,12 @@ import 'trading_chart_screen.dart';
 import 'metals_screen.dart';
 import 'currency_screen.dart';
 import 'investors_screen.dart';
-import 'radar_screen.dart';
-import 'hunter_screen.dart';
 import 'ai_analysis_screen.dart';
 import 'screener_screen.dart';
 import 'crypto_screen.dart';
 import 'zakat_screen.dart';
 import 'academy_screen.dart';
 import 'news_screen.dart';
-import 'reports_screen.dart';
 import 'subscription_screen.dart';
 
 class ToolsHubScreen extends StatelessWidget {
@@ -136,30 +133,6 @@ class ToolsHubScreen extends StatelessWidget {
                     );
                   },
                 ),
-                _buildToolCard(
-                  title: 'صائد الانفجارات',
-                  subtitle: 'الأسهم ذات الفرص العالية',
-                  icon: Icons.local_fire_department_rounded,
-                  color: AppColors.quantumCrimson,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const HunterScreen()),
-                    );
-                  },
-                ),
-                _buildToolCard(
-                  title: 'رادار السيولة',
-                  subtitle: 'تجميع الميكرز والحيتان',
-                  icon: Icons.radar_rounded,
-                  color: AppColors.quantumEmerald,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const RadarScreen()),
-                    );
-                  },
-                ),
               ],
             ),
 
@@ -261,18 +234,6 @@ class ToolsHubScreen extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const AcademyScreen()),
-                    );
-                  },
-                ),
-                _buildToolCard(
-                  title: 'التقارير اليومية',
-                  subtitle: 'التقرير الصباحي والتحليلات',
-                  icon: Icons.article_rounded,
-                  color: AppColors.secondary,
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const ReportsScreen()),
                     );
                   },
                 ),

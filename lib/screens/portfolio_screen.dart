@@ -63,19 +63,6 @@ class _PortfolioScreenState extends State<PortfolioScreen>
     super.dispose();
   }
 
-  Map<String, double> _liveStockPrices = {
-    'BTHF': 3.45,
-    'CIEB': 26.80,
-    'DSCW': 2.15,
-    'EFID': 32.10,
-    'EGCH': 16.50,
-    'FWRY': 6.85,
-    'COMI': 148.50,
-    'HELI': 8.10,
-    'ORHD': 45.20,
-    'SCTS': 675.00,
-  };
-
   void _refreshPortfolio({bool refreshAnalysis = true}) {
     setState(() {
       _portfolioFuture = GLMApiClient.instance.getMobilePortfolio();
@@ -191,11 +178,19 @@ class _PortfolioScreenState extends State<PortfolioScreen>
       future: _portfolioFuture,
       builder: (context, snapshot) {
         final portfolio = snapshot.data;
-        final totalValue = portfolio?.summary?.totalMarketValue ?? 0.00;
-        final totalGain = portfolio?.summary?.totalUnrealizedPnl ?? 0.00;
-        final totalGainPercent =
-            portfolio?.summary?.totalUnrealizedPnlPercent ?? 0.00;
-        final isUp = totalGain >= 0;
+        final summary = portfolio?.summary;
+        final positions = portfolio?.positions ?? const [];
+        final bool hasMissingPrices = (summary?.hasIncompletePrices ?? false) ||
+            positions.any((p) => !p.hasValidPrice);
+        final double? totalValue =
+            hasMissingPrices ? null : summary?.totalMarketValue;
+        final double? totalGain =
+            hasMissingPrices ? null : summary?.totalUnrealizedPnl;
+        final double? totalGainPercent =
+            hasMissingPrices ? null : summary?.totalUnrealizedPnlPercent;
+        final double totalCost = summary?.totalCostBasis ??
+            positions.fold<double>(0.0, (s, p) => s + p.costBasis);
+        final isUp = (totalGain ?? 0) >= 0;
 
         return Scaffold(
           backgroundColor: AppColors.quantumBg,
@@ -271,25 +266,35 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('إجمالي قيمة المحفظة',
-                                style: TextStyle(
-                                    color: Colors.white70, fontSize: 13)),
+                            Text(
+                              totalValue != null
+                                  ? 'إجمالي قيمة المحفظة'
+                                  : 'التكلفة الإجمالية (أسعار غير مكتملة)',
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 13),
+                            ),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
-                                color: (isUp
-                                        ? AppColors.quantumEmerald
-                                        : AppColors.quantumCrimson)
+                                color: (totalGainPercent == null
+                                        ? AppColors.warning
+                                        : (isUp
+                                            ? AppColors.quantumEmerald
+                                            : AppColors.quantumCrimson))
                                     .withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                '${isUp ? '+' : ''}${totalGainPercent.toStringAsFixed(2)}%',
+                                totalGainPercent != null
+                                    ? '${isUp ? '+' : ''}${totalGainPercent.toStringAsFixed(2)}%'
+                                    : 'أسعار ناقصة',
                                 style: TextStyle(
-                                  color: isUp
-                                      ? AppColors.quantumEmerald
-                                      : AppColors.quantumCrimson,
+                                  color: totalGainPercent == null
+                                      ? AppColors.warning
+                                      : (isUp
+                                          ? AppColors.quantumEmerald
+                                          : AppColors.quantumCrimson),
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12,
                                 ),
@@ -299,12 +304,22 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '${totalValue.toStringAsFixed(2)} ج.م',
+                          totalValue != null
+                              ? '${totalValue.toStringAsFixed(2)} ج.م'
+                              : '${totalCost.toStringAsFixed(2)} ج.م (التكلفة)',
                           style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 28,
+                              fontSize: 26,
                               fontWeight: FontWeight.bold),
                         ),
+                        if (hasMissingPrices && positions.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'بعض المراكز لا يتوفر لها سعر حالي — لا يتم احتساب قيمة سوقية مؤكدة أو ربح/خسارة غير حقيقية.',
+                            style: TextStyle(
+                                color: AppColors.warning, fontSize: 11),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         Row(
                           children: [
@@ -313,11 +328,15 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                                     color: Colors.white.withValues(alpha: 0.5),
                                     fontSize: 12)),
                             Text(
-                              '${isUp ? '+' : ''}${totalGain.toStringAsFixed(2)} ج.م',
+                              totalGain != null
+                                  ? '${isUp ? '+' : ''}${totalGain.toStringAsFixed(2)} ج.م'
+                                  : 'غير محسوب',
                               style: TextStyle(
-                                color: isUp
-                                    ? AppColors.quantumEmerald
-                                    : AppColors.quantumCrimson,
+                                color: totalGain == null
+                                    ? AppColors.warning
+                                    : (isUp
+                                        ? AppColors.quantumEmerald
+                                        : AppColors.quantumCrimson),
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                               ),
@@ -448,16 +467,16 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                       final symbol = pos.stockSymbol;
                       final shares = pos.shares;
                       final buyPrice = pos.avgCost;
-                      final liveP = _liveStockPrices[symbol] ??
-                          (pos.currentPrice > 0
-                              ? pos.currentPrice
-                              : (buyPrice * 1.085));
-                      final currentPrice = liveP;
-                      final gain = (currentPrice - buyPrice) * shares;
-                      final gainPercent = buyPrice > 0
-                          ? ((currentPrice - buyPrice) / buyPrice) * 100
-                          : 0.0;
-                      final bool posUp = gain >= 0;
+                      final double? currentPrice = pos.currentPrice;
+                      final double? gain = pos.unrealizedPnl ??
+                          (currentPrice != null
+                              ? (currentPrice - buyPrice) * shares
+                              : null);
+                      final double? gainPercent = pos.unrealizedPnlPercent ??
+                          ((currentPrice != null && buyPrice > 0)
+                              ? ((currentPrice - buyPrice) / buyPrice) * 100
+                              : null);
+                      final bool posUp = (gain ?? 0) >= 0;
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 10),
@@ -510,23 +529,48 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                Text(
-                                    '${(shares * currentPrice).toStringAsFixed(2)} ج.م',
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${posUp ? '+' : ''}${gain.toStringAsFixed(2)} (${gainPercent.toStringAsFixed(2)}%)',
-                                  style: TextStyle(
-                                    color: posUp
-                                        ? AppColors.quantumEmerald
-                                        : AppColors.quantumCrimson,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
+                                if (currentPrice != null) ...[
+                                  Text(
+                                      '${(shares * currentPrice).toStringAsFixed(2)} ج.م',
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14)),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${posUp ? '+' : ''}${gain!.toStringAsFixed(2)} (${gainPercent!.toStringAsFixed(2)}%)',
+                                    style: TextStyle(
+                                      color: posUp
+                                          ? AppColors.quantumEmerald
+                                          : AppColors.quantumCrimson,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 11,
+                                    ),
                                   ),
-                                ),
+                                  if (pos.priceStatus == 'stale')
+                                    const Text(
+                                      'سعر قديم',
+                                      style: TextStyle(
+                                          color: AppColors.warning,
+                                          fontSize: 10),
+                                    ),
+                                ] else ...[
+                                  const Text(
+                                    'السعر غير متاح',
+                                    style: TextStyle(
+                                        color: AppColors.warning,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'التكلفة ${(shares * buyPrice).toStringAsFixed(2)} ج.م',
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.6),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ],
