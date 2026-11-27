@@ -320,6 +320,8 @@ class _RadarScreenState extends ConsumerState<RadarScreen> {
             spacing: 6,
             runSpacing: 4,
             children: [
+              if (stock['stock_phase']?.toString().isNotEmpty ?? false)
+                _phaseBadge(stock['stock_phase'].toString()),
               if (volRatio > 0)
                 _miniBadge('Vol ${volRatio.toStringAsFixed(1)}×', Colors.red),
               if (confidence > 0)
@@ -392,6 +394,17 @@ class _RadarScreenState extends ConsumerState<RadarScreen> {
         ],
       ),
     );
+  }
+
+  Widget _phaseBadge(String phase) {
+    final p = phase.toUpperCase();
+    String label = phase;
+    Color color = Colors.amber;
+    if (p == 'ACCUMULATION_BASE') { label = 'تجميع قاعي'; color = Colors.green; }
+    else if (p == 'UPTREND') { label = 'اتجاه صاعد'; color = Colors.green; }
+    else if (p == 'DOWNTREND') { label = 'اتجاه هابط'; color = Colors.red; }
+    else if (p == 'DISTRIBUTION_TOP') { label = 'توزيع قمة'; color = Colors.red; }
+    return _miniBadge(label, color);
   }
 
   Widget _miniBadge(String text, Color color) {

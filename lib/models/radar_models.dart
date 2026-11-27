@@ -13,6 +13,9 @@ class SpeculativeLiveOpportunity {
   final String signal;
   final double? entryPrice;
   final double? targetPrice;
+  final double? targetPrice2;
+  final double? preferredEntryPrice;
+  final String? entryGuidance;
   final double? stopLoss;
   final double? riskReward;
   final double? confidence;
@@ -28,6 +31,9 @@ class SpeculativeLiveOpportunity {
     required this.signal,
     this.entryPrice,
     this.targetPrice,
+    this.targetPrice2,
+    this.preferredEntryPrice,
+    this.entryGuidance,
     this.stopLoss,
     this.riskReward,
     this.confidence,
@@ -45,6 +51,9 @@ class SpeculativeLiveOpportunity {
       signal: (json['signal'] ?? json['signal_type'] ?? 'BUY').toString(),
       entryPrice: parseDouble(json['entry_price']),
       targetPrice: parseDouble(json['target_price']),
+      targetPrice2: parseDouble(json['target_price_2'] ?? json['tp2_price']),
+      preferredEntryPrice: parseDouble(json['preferred_entry_price']),
+      entryGuidance: json['entry_guidance']?.toString(),
       stopLoss: parseDouble(json['stop_loss']),
       riskReward: parseDouble(json['risk_reward']),
       confidence: parseDouble(json['confidence'] ?? json['master_score']),

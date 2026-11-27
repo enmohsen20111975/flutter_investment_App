@@ -228,15 +228,24 @@ class _SpeculativeLiveScreenState extends State<SpeculativeLiveScreen>
               ],
             ),
             const SizedBox(height: 10),
-            Row(
+             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 _level('المرجعي', opp.entryPrice),
                 _level('الهدف', opp.targetPrice, color: AppColors.quantumEmerald),
+                if (opp.targetPrice2 != null)
+                  _level('هدف 2', opp.targetPrice2, color: AppColors.quantumEmerald),
                 _level('الوقف', opp.stopLoss, color: AppColors.quantumCrimson),
                 _level('R:R', opp.riskReward, suffix: 'x'),
               ],
             ),
+            if (opp.preferredEntryPrice != null || (opp.entryGuidance != null && opp.entryGuidance!.isNotEmpty)) ...[
+              const SizedBox(height: 8),
+              Text(
+                'إرشاد الدخول: ${opp.preferredEntryPrice != null ? opp.preferredEntryPrice!.toStringAsFixed(2) : ''}${opp.entryGuidance != null && opp.entryGuidance!.isNotEmpty ? ' — ${opp.entryGuidance}' : ''}',
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+            ],
             if (opp.detectedAt != null) ...[
               const SizedBox(height: 8),
               Text(

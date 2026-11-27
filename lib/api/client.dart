@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'local_database.dart';
 import '../models/types.dart';
 import '../models/radar_models.dart';
+import '../models/intelligence_models.dart';
 import 'cache_manager.dart';
 import '../services/subscription_service.dart';
 import '../services/request_throttle_service.dart';
@@ -362,26 +363,8 @@ class GLMApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> getMarketLiveData([String? market]) async {
-    final String cacheKey =
-        market != null ? 'market_live_data_$market' : 'market_live_data';
-    return ApiCacheManager.instance.fetch<Map<String, dynamic>>(
-      key: cacheKey,
-      fetcher: () async {
-        try {
-          final response =
-              await _dio.get('/api/market/live-data', queryParameters: {
-            'market': market ?? 'EGX',
-          });
-          return response.data;
-        } catch (e) {
-          debugPrint('[API] getMarketLiveData failed: $e');
-          return {};
-        }
-      },
-      ttl: ApiCacheManager.marketTtl,
-    );
-  }
+  
+
 
   Future<Map<String, dynamic>> getMarketInvesting([String? market]) async {
     final String cacheKey =
@@ -4844,11 +4827,22 @@ class GLMApiClient {
             '/api/opportunity-radar',
             queryParameters: {'market': market, 'stage': stage},
           );
-          return response.data is Map
+          final data = response.data is Map
               ? Map<String, dynamic>.from(response.data as Map)
               : <String, dynamic>{};
+          if (data['available'] == true) {
+            return data;
+          }
+          // Fallback to live /api/maker-radar when /api/opportunity-radar is unavailable on server
+          return _deriveOpportunityRadarFromMakerRadar(
+            market: market,
+            stage: stage,
+          );
         },
-        fallback: (_) => <String, dynamic>{'success': false, 'available': false},
+        fallback: (_) => _deriveOpportunityRadarFromMakerRadar(
+          market: market,
+          stage: stage,
+        ),
       );
       return OpportunityRadarResponse.fromJson(map);
     } catch (e) {
@@ -4861,6 +4855,89 @@ class GLMApiClient {
         items: const [],
       );
     }
+  }
+
+  Future<Map<String, dynamic>> _deriveOpportunityRadarFromMakerRadar({
+    required String market,
+    required String stage,
+  }) async {
+    final radar = await getMakerRadar(market: market);
+    final rawStocks = radar['stocks'] ?? radar['results'];
+    if (rawStocks is! List || rawStocks.isEmpty) {
+      return <String, dynamic>{
+        'success': true,
+        'available': false,
+        'reason': 'لا توجد بيانات رادار متاحة حالياً',
+        'counts': const {
+          'EARLY_DISCOVERY': 0,
+          'WATCHING': 0,
+          'ARMED': 0,
+          'TRIGGERED': 0,
+          'INVALIDATED': 0,
+        },
+        'items': const <dynamic>[],
+      };
+    }
+
+    String mapPhaseToStage(String phase) {
+      switch (phase.toUpperCase()) {
+        case 'DRY_EXPLOSION_READY':
+        case 'VCP_READY':
+        case 'VWAP_RECLAIM':
+          return 'ARMED';
+        case 'INSTITUTIONAL_INFLOW':
+        case 'LIQUIDITY_SWEEP':
+          return 'TRIGGERED';
+        case 'ACCUMULATION_CONFIRMED':
+        case 'SUSPICIOUS_WATCH':
+          return 'WATCHING';
+        case 'DIRTY_DISTRIBUTION':
+        case 'STEALTH_DISTRIBUTION':
+        case 'RESISTANCE_REJECTION':
+        case 'WEAK_DOWNTREND':
+        case 'RALLY_FADE':
+          return 'INVALIDATED';
+        default:
+          return 'EARLY_DISCOVERY';
+      }
+    }
+
+    final counts = <String, int>{
+      'EARLY_DISCOVERY': 0,
+      'WATCHING': 0,
+      'ARMED': 0,
+      'TRIGGERED': 0,
+      'INVALIDATED': 0,
+    };
+
+    final allItems = <Map<String, dynamic>>[];
+    for (final s in rawStocks.whereType<Map>()) {
+      final m = Map<String, dynamic>.from(s);
+      final phase = (m['phase'] ?? m['classification'] ?? '').toString();
+      final ds = mapPhaseToStage(phase);
+      counts[ds] = (counts[ds] ?? 0) + 1;
+      allItems.add({
+        'ticker': m['ticker']?.toString() ?? '',
+        'market': m['market']?.toString() ?? market,
+        'discovery_state': ds,
+        'signal_state': phase,
+        'scenario_type': m['stock_phase']?.toString() ?? m['liquidity_bucket_ar']?.toString(),
+        'created_at': radar['decision_date']?.toString(),
+        'updated_at': (m['scan_timestamp'] ?? radar['persisted_at'] ?? radar['decision_date'])?.toString(),
+      });
+    }
+
+    final upperStage = stage.toUpperCase();
+    final filtered = upperStage == 'ALL'
+        ? allItems
+        : allItems.where((e) => e['discovery_state'] == upperStage).toList();
+
+    return <String, dynamic>{
+      'success': true,
+      'available': true,
+      'counts': counts,
+      'items': filtered,
+    };
   }
 
   /// GET /api/stocks/{ticker}/opportunity-lifecycle
@@ -4902,6 +4979,120 @@ class GLMApiClient {
       debugPrint('[API] getLiquidityRadarTradePlan($cleanTicker,$market) failed: $e');
       return <String, dynamic>{'status': 'UNAVAILABLE'};
     }
+  }
+
+  // ============================================================================
+  // Daily Intelligence APIs (النبض العالمي / الإجراءات والإشاعات / التدفقات)
+  // ============================================================================
+
+  /// GET /api/public/daily-global-intelligence?market={market}&date={date}
+  Future<DailyGlobalIntelligence> getDailyGlobalIntelligence({
+    String market = 'EGX',
+    String? date,
+  }) async {
+    final cacheKey = 'daily_global_intelligence_${market}_${date ?? 'latest'}';
+    return _cachedValue<DailyGlobalIntelligence>(
+      key: cacheKey,
+      ttl: ApiCacheManager.marketTtl,
+      fetcher: () async {
+        final response = await _dio.get(
+          '/api/public/daily-global-intelligence',
+          queryParameters: {
+            'market': market,
+            if (date != null && date.isNotEmpty) 'date': date,
+          },
+        );
+        final map = response.data is Map
+            ? Map<String, dynamic>.from(response.data as Map)
+            : <String, dynamic>{};
+        if (map.isEmpty) return DailyGlobalIntelligence.unavailable();
+        return DailyGlobalIntelligence.fromJson(map);
+      },
+      fallback: (_) => DailyGlobalIntelligence.unavailable(),
+    );
+  }
+
+  /// GET /api/public/daily-market-intelligence?market={market}&date={date}&ticker={ticker}
+  Future<DailyMarketIntelligence> getDailyMarketIntelligence({
+    String market = 'EGX',
+    String? date,
+    String? ticker,
+  }) async {
+    final cacheKey = 'daily_market_intelligence_${market}_${date ?? 'latest'}_${ticker ?? 'all'}';
+    return _cachedValue<DailyMarketIntelligence>(
+      key: cacheKey,
+      ttl: ApiCacheManager.marketTtl,
+      fetcher: () async {
+        final response = await _dio.get(
+          '/api/public/daily-market-intelligence',
+          queryParameters: {
+            'market': market,
+            if (date != null && date.isNotEmpty) 'date': date,
+            if (ticker != null && ticker.isNotEmpty) 'ticker': ticker,
+          },
+        );
+        final map = response.data is Map
+            ? Map<String, dynamic>.from(response.data as Map)
+            : <String, dynamic>{};
+        if (map.isEmpty) return DailyMarketIntelligence.unavailable();
+        return DailyMarketIntelligence.fromJson(map);
+      },
+      fallback: (_) => DailyMarketIntelligence.unavailable(),
+    );
+  }
+
+  /// GET /api/public/daily-investor-flows?market={market}&date={date}
+  Future<DailyInvestorFlows> getDailyInvestorFlows({
+    String market = 'EGX',
+    String? date,
+  }) async {
+    final cacheKey = 'daily_investor_flows_${market}_${date ?? 'latest'}';
+    return _cachedValue<DailyInvestorFlows>(
+      key: cacheKey,
+      ttl: ApiCacheManager.marketTtl,
+      fetcher: () async {
+        final response = await _dio.get(
+          '/api/public/daily-investor-flows',
+          queryParameters: {
+            'market': market,
+            if (date != null && date.isNotEmpty) 'date': date,
+          },
+        );
+        final map = response.data is Map
+            ? Map<String, dynamic>.from(response.data as Map)
+            : <String, dynamic>{};
+        if (map.isEmpty) return DailyInvestorFlows.unavailable();
+        return DailyInvestorFlows.fromJson(map);
+      },
+      fallback: (_) => DailyInvestorFlows.unavailable(),
+    );
+  }
+
+  /// GET /api/market/cross-asset-macro?market={market}&days={days}
+  Future<CrossAssetMacro> getCrossAssetMacro({
+    String market = 'EGX',
+    int days = 30,
+  }) async {
+    final cacheKey = 'cross_asset_macro_${market}_$days';
+    return _cachedValue<CrossAssetMacro>(
+      key: cacheKey,
+      ttl: ApiCacheManager.marketTtl,
+      fetcher: () async {
+        final response = await _dio.get(
+          '/api/market/cross-asset-macro',
+          queryParameters: {
+            'market': market,
+            'days': days,
+          },
+        );
+        final map = response.data is Map
+            ? Map<String, dynamic>.from(response.data as Map)
+            : <String, dynamic>{};
+        if (map.isEmpty) return CrossAssetMacro.unavailable();
+        return CrossAssetMacro.fromJson(map);
+      },
+      fallback: (_) => CrossAssetMacro.unavailable(),
+    );
   }
 }
 

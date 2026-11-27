@@ -5,6 +5,7 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/colors.dart';
 import '../api/client.dart';
 import '../models/types.dart';
@@ -20,6 +21,7 @@ class MetalsScreen extends StatefulWidget {
 class _MetalsScreenState extends State<MetalsScreen> {
   Future<GoldResponse?>? _goldPricesFuture;
   Future<List<GoldHistoryPoint>>? _historyFuture;
+  Future<Map<String, dynamic>>? _macroFuture;
 
   String _selectedKarat = '24';
   int _selectedDays = 30;
@@ -34,6 +36,7 @@ class _MetalsScreenState extends State<MetalsScreen> {
     super.initState();
     _goldPricesFuture = _fetchGoldPrices();
     _historyFuture = _fetchGoldHistory();
+    _macroFuture = _fetchMacro();
   }
 
   Future<GoldResponse?> _fetchGoldPrices() async {
@@ -43,6 +46,30 @@ class _MetalsScreenState extends State<MetalsScreen> {
     } catch (e) {
       debugPrint('[Metals] Error fetching prices: $e');
       return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchMacro() async {
+    final prefs = await SharedPreferences.getInstance();
+    final market = (prefs.getString('active_market') ?? 'EGX').toUpperCase();
+    try {
+      final macro = await api.getCrossAssetMacro(market: market, days: 30);
+      if (!macro.success) return {};
+      return {
+        'goldFairValueGap': macro.goldFairValueGap,
+        'realPurchasingPower': macro.realPurchasingPower,
+        'measuredCorrelations': macro.measuredCorrelations,
+        'dateFrom': macro.dateFrom,
+        'dateTo': macro.dateTo,
+        'series': macro.series.map((e) => e.raw).toList(),
+        'market': macro.market,
+        'indexSymbol': macro.indexSymbol,
+        'currency': macro.currency,
+        'days': macro.days,
+      };
+    } catch (e) {
+      debugPrint('[Metals] macro error: $e');
+      return {};
     }
   }
 
@@ -63,6 +90,7 @@ class _MetalsScreenState extends State<MetalsScreen> {
     setState(() {
       _goldPricesFuture = _fetchGoldPrices();
       _historyFuture = _fetchGoldHistory();
+      _macroFuture = _fetchMacro();
       _weightCtrl.clear();
       _calcResult = 0;
     });
@@ -205,7 +233,13 @@ class _MetalsScreenState extends State<MetalsScreen> {
                     _buildChartSection(karats),
                     const SizedBox(height: 20),
 
-                    // Weight Calculator
+                    // Macro Analyst Section
+                    const SectionHeader(
+                        title: 'محلل الماكرو (الذهب / العملة / المؤشر)',
+                        icon: Icons.insights),
+                    const SizedBox(height: 8),
+                    _buildMacroSection(),
+                    const SizedBox(height: 20),
                     const SectionHeader(
                         title: 'حاسبة قيمة المعادن',
                         icon: Icons.calculate_outlined),
@@ -219,6 +253,108 @@ class _MetalsScreenState extends State<MetalsScreen> {
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildMacroSection() {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _macroFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final data = snapshot.data ?? {};
+        if (data.isEmpty) {
+          return const Text('بيانات الماكرو غير متوفرة حالياً',
+              style: TextStyle(color: AppColors.textMuted));
+        }
+
+        final gap = data['goldFairValueGap'] is Map
+            ? Map<String, dynamic>.from(data['goldFairValueGap'] as Map)
+            : null;
+        final gapLatest = gap?['latest'] is Map
+            ? Map<String, dynamic>.from(gap!['latest'] as Map)
+            : null;
+        final rpp = data['realPurchasingPower'] is Map
+            ? Map<String, dynamic>.from(data['realPurchasingPower'] as Map)
+            : null;
+        final corrs = data['measuredCorrelations'] is Map
+            ? Map<String, dynamic>.from(data['measuredCorrelations'] as Map)
+            : null;
+        final corr30 = corrs?['30d'] is Map
+            ? Map<String, dynamic>.from(corrs!['30d'] as Map)
+            : null;
+
+        final from = data['dateFrom']?.toString();
+        final to = data['dateTo']?.toString();
+
+        String fmtPct(dynamic v) =>
+            v is num ? '${v >= 0 ? '+' : ''}${v.toStringAsFixed(2)}%' : '—';
+        String fmtNum(dynamic v) => v is num ? v.toStringAsFixed(2) : '—';
+
+        Widget row(String label, String value) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(label,
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary)),
+                  ),
+                  Text(value,
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.text)),
+                ],
+              ),
+            );
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (from != null || to != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('الفترة: ${from ?? '—'} → ${to ?? '—'}',
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.textMuted)),
+                ),
+              row(
+                'فجوة القيمة العادلة للذهب',
+                fmtPct(gap?['latest_premium_discount_pct'] ??
+                    gapLatest?['premium_discount_pct']),
+              ),
+              row(
+                'دولار الصاغة الضمني / الرسمي',
+                '${fmtNum(gapLatest?['implied_usd'])} / ${fmtNum(gapLatest?['official_usd'])}',
+              ),
+              const Divider(height: 14),
+              row(
+                'تغير المؤشر مقوّماً بالدولار',
+                fmtPct(rpp?['index_in_usd_change_pct']),
+              ),
+              row(
+                'تغير المؤشر مقوّماً بذهب عيار 21',
+                fmtPct(rpp?['index_in_gold21_change_pct']),
+              ),
+              const Divider(height: 14),
+              row('ارتباط المؤشر بالدولار (30 يوم)', fmtNum(corr30?['usd_rate'])),
+              row('ارتباط المؤشر بعيار 21 (30 يوم)', fmtNum(corr30?['gold_21_gram'])),
+              row('ارتباط المؤشر بالأونصة العالمية',
+                  fmtNum(corr30?['global_ounce_usd'])),
+            ],
+          ),
+        );
+      },
     );
   }
 

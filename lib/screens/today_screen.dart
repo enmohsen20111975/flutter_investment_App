@@ -14,6 +14,7 @@ import '../api/client.dart';
 import '../models/portfolio.dart';
 import '../models/radar_models.dart';
 import '../theme/colors.dart';
+import '../widgets/daily_intelligence_card.dart';
 import 'alerts_center_screen.dart';
 import 'stock_history_screen.dart';
 
@@ -215,6 +216,12 @@ class _TodayScreenState extends State<TodayScreen>
                       padding: const EdgeInsets.all(14),
                       children: [
                         _buildMarketSummaryCard(),
+                        const SizedBox(height: 14),
+                        DailyIntelligenceCard(
+                          market: _market,
+                          key: ValueKey(
+                              'intel_${_market}_${widget.marketVersion}'),
+                        ),
                         const SizedBox(height: 14),
                         _buildSpeculativeLiveSection(),
                         const SizedBox(height: 14),

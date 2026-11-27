@@ -857,7 +857,7 @@ void _showCommandBar() {
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20),
               child: Text(
-                'الإصدار 3.0.1+44 • © 2026 مساعد الاستثمار',
+                'الإصدار 3.1.0+45 • © 2026 مساعد الاستثمار',
                 style: TextStyle(fontSize: 10, color: Colors.white38),
               ),
             ),
