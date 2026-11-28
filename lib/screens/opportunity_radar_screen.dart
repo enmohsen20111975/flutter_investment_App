@@ -70,6 +70,50 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
     });
   }
 
+  Widget _derivedBanner() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.warning.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline, color: AppColors.warning, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'مستنتج من الرادار',
+                  style: TextStyle(
+                    color: AppColors.warning,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'بيانات تقديرية مستنتجة من رادار السيولة (سجل دورة الفرصة الرسمي غير متاح حالياً)',
+                  style: TextStyle(
+                    color: AppColors.warning.withValues(alpha: 0.9),
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -81,6 +125,7 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
         backgroundColor: AppColors.quantumBg,
         body: Column(
           children: [
+            if (resp != null && resp.isDerived) _derivedBanner(),
             // Stage filter chips
             SizedBox(
               height: 46,
@@ -144,7 +189,7 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
                             ),
                           ),
                         )
-                      : RefreshIndicator(
+                          : RefreshIndicator(
                           color: AppColors.quantumEmerald,
                           onRefresh: () => _load(forceRefresh: true),
                           child: resp.items.isEmpty
@@ -164,6 +209,7 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
                                   itemCount: resp.items.length,
                                   itemBuilder: (context, idx) {
                                     final item = resp.items[idx];
+                                    final derived = resp.isDerived;
                                     return Container(
                                       margin: const EdgeInsets.only(bottom: 10),
                                       decoration: BoxDecoration(
@@ -181,7 +227,10 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
                                                 ticker: item.ticker),
                                           ),
                                         ),
-                                        title: Row(
+                                        title: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
                                             Text(
                                               item.ticker,
@@ -189,7 +238,6 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
                                                   color: Colors.white,
                                                   fontWeight: FontWeight.bold),
                                             ),
-                                            const SizedBox(width: 8),
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -210,6 +258,27 @@ class _OpportunityRadarScreenState extends State<OpportunityRadarScreen>
                                                         FontWeight.bold),
                                               ),
                                             ),
+                                            if (derived)
+                                              Container(
+                                                padding: const EdgeInsets
+                                                    .symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.warning
+                                                      .withValues(alpha: 0.18),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: const Text(
+                                                  'مستنتج من الرادار',
+                                                  style: TextStyle(
+                                                      color: AppColors.warning,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.bold),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                         subtitle: Text(

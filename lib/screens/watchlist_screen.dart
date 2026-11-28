@@ -6,12 +6,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../api/cache_manager.dart';
 import '../models/types.dart';
 import '../services/subscription_service.dart';
 import '../widgets/upgrade_modal.dart';
-import '../widgets/stock_icon.dart';
+import '../widgets/stock_logo.dart';
 import 'stock_history_screen.dart';
 
 class WatchlistScreen extends StatefulWidget {
@@ -98,24 +99,24 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.quantumGlass,
+        backgroundColor: context.palette.surfaceMuted,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: AppColors.quantumGlassBorder),
+          side: BorderSide(color: context.palette.border),
         ),
-        title: const Text('إضافة سهم للمتابعة',
-            style: TextStyle(color: Colors.white)),
+        title: Text('إضافة سهم للمتابعة',
+            style: TextStyle(color: context.palette.text)),
         content: TextField(
           controller: _searchController,
-          style: const TextStyle(color: Colors.white),
+          style: TextStyle(color: context.palette.text),
           decoration: InputDecoration(
             hintText: 'رمز السهم (مثال: COMI, GBCO)',
-            hintStyle: const TextStyle(color: Colors.white38),
+            hintStyle: TextStyle(color: context.palette.textMuted),
             filled: true,
-            fillColor: AppColors.quantumSurface,
+            fillColor: context.palette.surface,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
-              borderSide: const BorderSide(color: AppColors.quantumGlassBorder),
+              borderSide: BorderSide(color: context.palette.border),
             ),
           ),
         ),
@@ -123,7 +124,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text('إلغاء',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.5))),
+                style: TextStyle(color: context.palette.text.withValues(alpha: 0.5))),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -137,7 +138,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                 _addItem(ticker, currentCount);
               }
             },
-            child: const Text('إضافة'),
+            child: Text('إضافة'),
           ),
         ],
       ),
@@ -153,16 +154,16 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
         final items = snapshot.data?.items ?? [];
 
         return Scaffold(
-          backgroundColor: AppColors.quantumBg,
+          backgroundColor: context.palette.background,
           appBar: AppBar(
-            backgroundColor: AppColors.quantumSurface,
+            backgroundColor: context.palette.surface,
             elevation: 0,
-            title: const Text('قائمة المتابعة',
+            title: Text('قائمة المتابعة',
                 style: TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold)),
+                    color: context.palette.text, fontWeight: FontWeight.bold)),
             actions: [
               IconButton(
-                icon: const Icon(Icons.add_circle_outline,
+                icon: Icon(Icons.add_circle_outline,
                     color: AppColors.quantumEmerald, size: 28),
                 onPressed: () => _showAddDialog(items.length),
               ),
@@ -170,7 +171,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
           ),
           body: () {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
+              return Center(
                   child: CircularProgressIndicator(
                       color: AppColors.quantumEmerald));
             }
@@ -180,18 +181,18 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline,
+                    Icon(Icons.error_outline,
                         size: 48, color: AppColors.quantumCrimson),
-                    const SizedBox(height: 12),
-                    const Text('حدث خطأ في تحميل قائمة المتابعة',
-                        style: TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
+                    Text('حدث خطأ في تحميل قائمة المتابعة',
+                        style: TextStyle(color: context.palette.textSecondary)),
+                    SizedBox(height: 12),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.quantumEmerald,
                           foregroundColor: Colors.black),
                       onPressed: _refreshWatchlist,
-                      child: const Text('إعادة المحاولة'),
+                      child: Text('إعادة المحاولة'),
                     ),
                   ],
                 ),
@@ -200,7 +201,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
 
             return RefreshIndicator(
               color: AppColors.quantumEmerald,
-              backgroundColor: AppColors.quantumGlass,
+              backgroundColor: context.palette.surfaceMuted,
               onRefresh: () async => _refreshWatchlist(),
               child: items.isEmpty
                   ? Center(
@@ -210,11 +211,11 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                           Icon(Icons.star_border_purple500_outlined,
                               size: 64,
                               color: AppColors.quantumGold.withValues(alpha: 0.5)),
-                          const SizedBox(height: 16),
-                          const Text('قائمة المتابعة فارغة حالياً',
+                          SizedBox(height: 16),
+                          Text('قائمة المتابعة فارغة حالياً',
                               style: TextStyle(
-                                  color: Colors.white70, fontSize: 16)),
-                          const SizedBox(height: 8),
+                                  color: context.palette.textSecondary, fontSize: 16)),
+                          SizedBox(height: 8),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.quantumEmerald,
@@ -222,8 +223,8 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                               shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(20)),
                             ),
-                            icon: const Icon(Icons.add),
-                            label: const Text('إضافة أسهم قائمة المتابعة'),
+                            icon: Icon(Icons.add),
+                            label: Text('إضافة أسهم قائمة المتابعة'),
                             onPressed: () => _showAddDialog(0),
                           ),
                         ],
@@ -255,7 +256,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               child:
-                                  const Icon(Icons.delete, color: Colors.white),
+                                  Icon(Icons.delete, color: context.palette.text),
                             ),
                             onDismissed: (_) => _removeItem(item.id, ticker),
                             child: Material(
@@ -274,35 +275,35 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
-                                    color: AppColors.quantumGlass,
+                                    color: context.palette.surfaceMuted,
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(
-                                        color: AppColors.quantumGlassBorder),
+                                        color: context.palette.border),
                                   ),
                                   child: Row(
                                     children: [
-                                      StockIcon(
+                                      StockLogoWidget(
                                         ticker: ticker,
                                         sector: item.sector,
                                         iconUrl: item.iconUrl,
                                         size: 44,
-                                        iconSize: 22,
+                                        borderRadius: 10,
                                       ),
-                                      const SizedBox(width: 12),
+                                      SizedBox(width: 12),
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(name,
-                                                style: const TextStyle(
-                                                    color: Colors.white,
+                                                style: TextStyle(
+                                                    color: context.palette.text,
                                                     fontWeight: FontWeight.bold,
                                                     fontSize: 14)),
-                                            const SizedBox(height: 2),
+                                            SizedBox(height: 2),
                                             Text(ticker,
                                                 style: TextStyle(
-                                                    color: Colors.white
+                                                    color: context.palette.text
                                                         .withValues(alpha: 0.5),
                                                     fontSize: 11)),
                                           ],
@@ -313,11 +314,11 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
                                             CrossAxisAlignment.end,
                                         children: [
                                           Text('$price ج.م',
-                                              style: const TextStyle(
-                                                  color: Colors.white,
+                                              style: TextStyle(
+                                                  color: context.palette.text,
                                                   fontWeight: FontWeight.bold,
                                                   fontSize: 14)),
-                                          const SizedBox(height: 4),
+                                          SizedBox(height: 4),
                                           Container(
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 6, vertical: 2),

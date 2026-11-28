@@ -9,8 +9,11 @@
 
 import 'package:flutter/material.dart';
 import '../api/client.dart';
+import '../core/investor_flows_parser.dart';
+import '../core/official_links.dart';
 import '../models/intelligence_models.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 
 class DailyIntelligenceCard extends StatefulWidget {
   final String market;
@@ -30,6 +33,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
   static const _na = '—';
 
   int _tab = 0;
+  int _instrumentIndex = 0;
   String? _selectedDate;
 
   DailyGlobalIntelligence? _global;
@@ -63,6 +67,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     setState(() {
       _global = _market = _flows = null;
       _globalError = _marketError = _flowsError = null;
+      _instrumentIndex = 0;
     });
     await Future.wait([
       _loadGlobal(),
@@ -136,17 +141,17 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: AppColors.quantumGlass,
+          color: context.palette.surfaceMuted,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.quantumGlassBorder),
+          border: Border.all(color: context.palette.border),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(dates),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             _tabs(),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             switch (_tab) {
               0 => _buildGlobalTab(),
               1 => _buildMarketTab(),
@@ -161,14 +166,13 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
   Widget _header(List<String> dates) {
     return Row(
       children: [
-        const Icon(Icons.insights_rounded,
-            color: AppColors.quantumGold, size: 18),
-        const SizedBox(width: 8),
-        const Expanded(
+        Icon(Icons.insights_rounded, color: AppColors.quantumGold, size: 18),
+        SizedBox(width: 8),
+        Expanded(
           child: Text(
             'الاستخبارات اليومية',
             style: TextStyle(
-                color: Colors.white,
+                color: context.palette.text,
                 fontWeight: FontWeight.bold,
                 fontSize: 15),
           ),
@@ -177,9 +181,114 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
           _dateDropdown(dates)
         else if (dates.length == 1)
           Text(dates.first,
-              style: const TextStyle(color: Colors.white38, fontSize: 11)),
+              style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+        IconButton(
+          icon: Icon(Icons.share_rounded, size: 18),
+          color: context.palette.textSecondary,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+          tooltip: 'مشاركة',
+          onPressed: () => OfficialLinks.showQuickShareModal(
+            context,
+            title: 'الاستخبارات اليومية',
+            body: _shareBody(),
+          ),
+        ),
       ],
     );
+  }
+
+  String _shareBody() {
+    switch (_tab) {
+      case 0:
+        final g = _global;
+        if (g == null || g.data == null) {
+          return 'النبض العالمي: لا توجد بيانات متاحة';
+        }
+        final data = g.data!;
+        final buf = StringBuffer('النبض العالمي');
+        buf.writeln('\nتقييم المخاطر: ${_riskText(data.globalRiskAssessment)}');
+        final indicators = data.globalIndicators;
+        if (indicators != null && indicators.isNotEmpty) {
+          indicators.entries.take(5).forEach((e) {
+            final v = e.value;
+            double? val;
+            double? chg;
+            if (v is Map) {
+              val = _asNum(v['value'] ?? v['price'] ?? v['current']);
+              chg = _asNum(
+                  v['change_percent'] ?? v['changePercent'] ?? v['change']);
+            } else {
+              val = _asNum(v);
+            }
+            final chgStr = chg != null
+                ? ' (${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)}%)'
+                : '';
+            buf.writeln('• ${e.key}: ${val?.toStringAsFixed(2) ?? _na}$chgStr');
+          });
+        }
+        return buf.toString();
+      case 1:
+        final m = _market;
+        if (m == null || m.data == null) {
+          return 'إجراءات وإشاعات: لا توجد بيانات متاحة';
+        }
+        final actions = m.data!.corporateActions;
+        final rumors = m.data!.rumors;
+        return 'إجراءات وإشاعات\n'
+            'إجراءات الشركات: ${actions.length}\n'
+            'إشاعات غير مؤكدة: ${rumors.length}';
+      default:
+        final f = _flows;
+        if (f == null || f.data == null) {
+          return 'تدفقات المستثمرين: لا توجد بيانات متاحة';
+        }
+        final report = InvestorFlowsParser.parse(
+          _marketFlowMap(f.data),
+          fallbackDate: f.requestedDate,
+        );
+        if (!f.success || !report.hasData) {
+          return 'تدفقات المستثمرين: لا توجد بيانات متاحة';
+        }
+        if (report.isLegacy) {
+          final group = report.instruments.first.groups.first;
+          final egyptians =
+              _nationalityNet(group, InvestorNationality.egyptians);
+          final arabs = _nationalityNet(group, InvestorNationality.arabs);
+          final foreigners =
+              _nationalityNet(group, InvestorNationality.foreigners);
+          return 'تدفقات المستثمرين\n'
+              'المصريون: ${_signed(egyptians)}\n'
+              'العرب: ${_signed(arabs)}\n'
+              'الأجانب: ${_signed(foreigners)}\n'
+              'صافي الإجمالي: ${_signed(report.instruments.first.totalNet)}';
+        }
+        final buf = StringBuffer('تدفقات المستثمرين');
+        if (report.sessionDate != null) {
+          buf.writeln('\nتاريخ الجلسة: ${report.sessionDate}');
+        }
+        for (final instrument in report.instruments) {
+          if (instrument.instrument != InvestorInstrument.unspecified) {
+            buf.writeln('\n${instrument.labelAr}:');
+          }
+          for (final group in instrument.groups) {
+            final parts = group.nationalities
+                .map((n) => '${n.labelAr} ${_signed(n.netValue)}')
+                .join(' • ');
+            final prefix = group.investorType == InvestorType.unspecified
+                ? ''
+                : '${group.labelAr}: ';
+            buf.writeln('- $prefix$parts');
+          }
+          final totalLabel =
+              instrument.instrument == InvestorInstrument.unspecified
+                  ? 'صافي الإجمالي'
+                  : 'صافي ${instrument.labelAr}';
+          buf.writeln('$totalLabel: ${_signed(instrument.totalNet)}');
+        }
+        return buf.toString();
+    }
   }
 
   Widget _dateDropdown(List<String> dates) {
@@ -189,18 +298,18 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
-        color: AppColors.quantumSurface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.quantumGlassBorder),
+        border: Border.all(color: context.palette.border),
       ),
       child: DropdownButton<String>(
         value: current,
         isDense: true,
-        underline: const SizedBox.shrink(),
-        dropdownColor: AppColors.quantumSurface,
-        icon: const Icon(Icons.expand_more_rounded,
-            color: Colors.white54, size: 16),
-        style: const TextStyle(color: Colors.white70, fontSize: 12),
+        underline: SizedBox.shrink(),
+        dropdownColor: context.palette.surface,
+        icon: Icon(Icons.expand_more_rounded,
+            color: context.palette.textMuted, size: 16),
+        style: TextStyle(color: context.palette.textSecondary, fontSize: 12),
         items: dates
             .map((d) => DropdownMenuItem(value: d, child: Text(d)))
             .toList(),
@@ -218,7 +327,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     return Row(
       children: [
         for (var i = 0; i < labels.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
+          if (i > 0) SizedBox(width: 6),
           Expanded(
             child: ChoiceChip(
               label: Text(
@@ -228,7 +337,9 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  color: _tab == i ? AppColors.quantumBg : Colors.white70,
+                  color: _tab == i
+                      ? context.palette.background
+                      : context.palette.textSecondary,
                 ),
               ),
               selected: _tab == i,
@@ -236,8 +347,8 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
               side: BorderSide(
                   color: _tab == i
                       ? AppColors.quantumEmerald
-                      : AppColors.quantumGlassBorder),
-              backgroundColor: AppColors.quantumSurface,
+                      : context.palette.border),
+              backgroundColor: context.palette.surface,
               selectedColor: AppColors.quantumEmerald,
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
               onSelected: (_) => setState(() => _tab = i),
@@ -275,12 +386,12 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
       children: [
         Row(
           children: [
-            const Text('تقييم المخاطر العالمي',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-            const Spacer(),
+            Text('تقييم المخاطر العالمي',
+                style: TextStyle(
+                    color: context.palette.textSecondary, fontSize: 12)),
+            Spacer(),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: riskColor.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
@@ -297,7 +408,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
           ],
         ),
         if (indicators != null && indicators.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           _miniLabel('أبرز المؤشرات'),
           ...indicators.entries.map((e) {
             final v = e.value;
@@ -314,7 +425,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
           }),
         ],
         if (commodities.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           _miniLabel('السلع'),
           ...commodities.map((c) {
             final m = c is Map ? Map<String, dynamic>.from(c) : null;
@@ -335,9 +446,10 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     );
   }
 
-  Widget _indicatorRow(String name, double? value, double? change, String? unit) {
+  Widget _indicatorRow(
+      String name, double? value, double? change, String? unit) {
     final changeColor = change == null
-        ? Colors.white38
+        ? context.palette.textMuted
         : (change >= 0 ? AppColors.quantumEmerald : AppColors.quantumCrimson);
     final valueStr = value != null
         ? '${value.toStringAsFixed(2)}${unit != null ? ' $unit' : ''}'
@@ -351,16 +463,17 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
               name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+              style:
+                  TextStyle(color: context.palette.textSecondary, fontSize: 12),
             ),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           Text(valueStr,
-              style: const TextStyle(
-                  color: Colors.white,
+              style: TextStyle(
+                  color: context.palette.text,
                   fontWeight: FontWeight.w600,
                   fontSize: 12)),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           SizedBox(
             width: 64,
             child: Text(
@@ -398,7 +511,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
           ...actions.map(_corporateActionRow),
         ],
         if (rumors.isNotEmpty) ...[
-          if (actions.isNotEmpty) const SizedBox(height: 10),
+          if (actions.isNotEmpty) SizedBox(height: 10),
           _miniLabel('إشاعات غير مؤكدة'),
           ...rumors.map(_rumorRow),
         ],
@@ -418,9 +531,9 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppColors.quantumSurface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.quantumGlassBorder),
+        border: Border.all(color: context.palette.border),
       ),
       child: Row(
         children: [
@@ -432,26 +545,27 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
             ),
             child: Text(
               ticker,
-              style: const TextStyle(
+              style: TextStyle(
                   color: AppColors.quantumEmerald,
                   fontWeight: FontWeight.bold,
                   fontSize: 12),
             ),
           ),
-          const SizedBox(width: 10),
+          SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (name != null && name.isNotEmpty)
                   Text(name,
-                      style: const TextStyle(
-                          color: Colors.white,
+                      style: TextStyle(
+                          color: context.palette.text,
                           fontWeight: FontWeight.w600,
                           fontSize: 12)),
                 Text(
                   subtitle.isEmpty ? 'تفاصيل غير متاحة' : subtitle,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                  style: TextStyle(
+                      color: context.palette.textSecondary, fontSize: 11.5),
                 ),
               ],
             ),
@@ -484,21 +598,21 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                      color: Colors.white,
+                  style: TextStyle(
+                      color: context.palette.text,
                       fontWeight: FontWeight.w600,
                       fontSize: 12.5),
                 ),
                 if (subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+                  SizedBox(height: 2),
                   Text(subtitle,
-                      style:
-                          const TextStyle(color: Colors.white60, fontSize: 11)),
+                      style: TextStyle(
+                          color: context.palette.textMuted, fontSize: 11)),
                 ],
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           _badge('غير مؤكدة', AppColors.warning),
         ],
       ),
@@ -511,71 +625,39 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     if (_flows == null) return _loadingState();
 
     final f = _flows!;
-    final data = f.data;
-    final Map<String, dynamic> mm = _marketFlowMap(data);
-    final egyptians = _asNum(mm['egyptians_net'] ??
-        mm['egyptiansNet'] ??
-        mm['egyptians'] ??
-        mm['local_net'] ??
-        mm['local']);
-    final arabs = _asNum(mm['arabs_net'] ??
-        mm['arabsNet'] ??
-        mm['arabs'] ??
-        mm['arab_net'] ??
-        mm['arab']);
-    final foreigners = _asNum(mm['foreigners_net'] ??
-        mm['foreignersNet'] ??
-        mm['foreigners'] ??
-        mm['foreign_net'] ??
-        mm['foreign']);
-    final sessionDate = (mm['session_date'] ??
-            mm['sessionDate'] ??
-            mm['date'] ??
-            mm['as_of'] ??
-            f.requestedDate)
-        ?.toString();
+    final report = InvestorFlowsParser.parse(
+      _marketFlowMap(f.data),
+      fallbackDate: f.requestedDate,
+    );
 
-    if (!f.success ||
-        (egyptians == null && arabs == null && foreigners == null)) {
+    if (!f.success || !report.hasData) {
       return _emptyState('لا توجد بيانات تدفقات متاحة لهذا اليوم.');
     }
 
-    final total = _sumOrNull([egyptians, arabs, foreigners]);
+    final instruments = report.instruments;
+    final selectedIndex =
+        _instrumentIndex >= 0 && _instrumentIndex < instruments.length
+            ? _instrumentIndex
+            : 0;
+    final selected = instruments[selectedIndex];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (instruments.length > 1) ...[
+          _instrumentSelector(instruments, selectedIndex),
+          SizedBox(height: 12),
+        ],
+        ..._instrumentBody(selected, report.isLegacy),
+        SizedBox(height: 8),
         Row(
           children: [
-            Expanded(child: _flowMetric('المصريون', egyptians)),
-            Expanded(child: _flowMetric('العرب', arabs)),
-            Expanded(child: _flowMetric('الأجانب', foreigners)),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Text('صافي الإجمالي',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-            const Spacer(),
+            Icon(Icons.event_rounded,
+                color: context.palette.textMuted, size: 13),
+            SizedBox(width: 6),
             Text(
-              _signed(total),
-              style: TextStyle(
-                color: _netColor(total),
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const Icon(Icons.event_rounded, color: Colors.white38, size: 13),
-            const SizedBox(width: 6),
-            Text(
-              'تاريخ الجلسة: ${sessionDate ?? 'غير متاح'}',
-              style: const TextStyle(color: Colors.white38, fontSize: 11),
+              'تاريخ الجلسة: ${report.sessionDate ?? 'غير متاح'}',
+              style: TextStyle(color: context.palette.textMuted, fontSize: 11),
             ),
           ],
         ),
@@ -583,12 +665,132 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     );
   }
 
+  Widget _instrumentSelector(
+      List<InstrumentFlows> instruments, int selectedIndex) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var i = 0; i < instruments.length; i++) ...[
+            if (i > 0) SizedBox(width: 6),
+            ChoiceChip(
+              label: Text(
+                instruments[i].labelAr,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: i == selectedIndex
+                      ? context.palette.background
+                      : context.palette.textSecondary,
+                ),
+              ),
+              selected: i == selectedIndex,
+              showCheckmark: false,
+              side: BorderSide(
+                color: i == selectedIndex
+                    ? AppColors.quantumEmerald
+                    : context.palette.border,
+              ),
+              backgroundColor: context.palette.surface,
+              selectedColor: AppColors.quantumEmerald,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              onSelected: (_) => setState(() => _instrumentIndex = i),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _instrumentBody(InstrumentFlows instrument, bool isLegacy) {
+    final widgets = <Widget>[];
+    final groups = instrument.groups;
+
+    if (groups.isEmpty) {
+      widgets.add(_nationalityRowPlaceholder());
+    } else if (isLegacy ||
+        (groups.length == 1 &&
+            groups.first.investorType == InvestorType.unspecified)) {
+      widgets.add(_nationalityRow(groups.first));
+    } else {
+      for (var i = 0; i < groups.length; i++) {
+        final group = groups[i];
+        if (i > 0) widgets.add(SizedBox(height: 10));
+        widgets.add(_miniLabel(group.labelAr));
+        widgets.add(_nationalityRow(group));
+        if (group.net != null) {
+          widgets.add(SizedBox(height: 4));
+          widgets.add(_totalRow('صافي ${group.labelAr}', group.net));
+        }
+      }
+    }
+
+    widgets.add(SizedBox(height: 10));
+    widgets.add(_totalRow(
+      instrument.instrument == InvestorInstrument.unspecified
+          ? 'صافي الإجمالي'
+          : 'صافي ${instrument.labelAr}',
+      instrument.totalNet,
+      emphasized: true,
+    ));
+    return widgets;
+  }
+
+  Widget _nationalityRow(InvestorGroupFlows group) {
+    final items = group.nationalities;
+    if (items.isEmpty) return _nationalityRowPlaceholder();
+    return Row(
+      children: [
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) SizedBox(width: 6),
+          Expanded(child: _flowMetric(items[i].labelAr, items[i].netValue)),
+        ],
+      ],
+    );
+  }
+
+  Widget _nationalityRowPlaceholder() => Row(
+        children: [
+          Expanded(child: _flowMetric('المصريون', null)),
+          Expanded(child: _flowMetric('العرب', null)),
+          Expanded(child: _flowMetric('الأجانب', null)),
+        ],
+      );
+
+  Widget _totalRow(String label, double? value, {bool emphasized = false}) {
+    return Row(
+      children: [
+        Text(label,
+            style: TextStyle(
+                color: context.palette.textSecondary,
+                fontSize: emphasized ? 12 : 11.5)),
+        Spacer(),
+        Text(
+          _signed(value),
+          style: TextStyle(
+            color: _netColor(value),
+            fontWeight: emphasized ? FontWeight.bold : FontWeight.w600,
+            fontSize: emphasized ? 14 : 12,
+          ),
+        ),
+      ],
+    );
+  }
+
+  double? _nationalityNet(
+      InvestorGroupFlows group, InvestorNationality nationality) {
+    for (final item in group.nationalities) {
+      if (item.nationality == nationality) return item.netValue;
+    }
+    return null;
+  }
+
   Widget _flowMetric(String label, double? value) {
     return Column(
       children: [
         Text(label,
-            style: const TextStyle(color: Colors.white54, fontSize: 11)),
-        const SizedBox(height: 4),
+            style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+        SizedBox(height: 4),
         Text(
           _signed(value),
           style: TextStyle(
@@ -605,7 +807,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
   Widget _miniLabel(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: Text(text,
-            style: const TextStyle(
+            style: TextStyle(
                 color: AppColors.quantumGold,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700)),
@@ -623,7 +825,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
                 color: color, fontSize: 10.5, fontWeight: FontWeight.bold)),
       );
 
-  Widget _loadingState() => const Padding(
+  Widget _loadingState() => Padding(
         padding: EdgeInsets.symmetric(vertical: 24),
         child: Center(
           child: SizedBox(
@@ -640,7 +842,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
         child: Center(
           child: Text(message,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              style: TextStyle(color: context.palette.textMuted, fontSize: 12)),
         ),
       );
 
@@ -648,18 +850,19 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
         padding: const EdgeInsets.symmetric(vertical: 18),
         child: Column(
           children: [
-            const Icon(Icons.error_outline_rounded,
+            Icon(Icons.error_outline_rounded,
                 color: AppColors.danger, size: 26),
-            const SizedBox(height: 8),
-            const Text('تعذر تحميل البيانات',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
+            Text('تعذر تحميل البيانات',
+                style: TextStyle(
+                    color: context.palette.textSecondary, fontSize: 12)),
+            SizedBox(height: 8),
             TextButton.icon(
               onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded, size: 16),
+              icon: Icon(Icons.refresh_rounded, size: 16),
               style: TextButton.styleFrom(
                   foregroundColor: AppColors.quantumEmerald),
-              label: const Text('إعادة المحاولة'),
+              label: Text('إعادة المحاولة'),
             ),
           ],
         ),
@@ -676,19 +879,13 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
     return null;
   }
 
-  double? _sumOrNull(List<double?> values) {
-    final present = values.whereType<double>().toList();
-    if (present.isEmpty) return null;
-    return present.fold<double>(0, (a, b) => a + b);
-  }
-
   String _signed(double? v) {
     if (v == null) return _na;
     return '${v >= 0 ? '+' : ''}${v.toStringAsFixed(0)}';
   }
 
   Color _netColor(double? v) {
-    if (v == null) return Colors.white38;
+    if (v == null) return context.palette.textMuted;
     return v >= 0 ? AppColors.quantumEmerald : AppColors.quantumCrimson;
   }
 
@@ -718,8 +915,8 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
             riskMap['label'] ??
             riskMap['assessment'])
         ?.toString();
-    final score = _asNum(
-        riskMap['score'] ?? riskMap['value'] ?? riskMap['risk_score']);
+    final score =
+        _asNum(riskMap['score'] ?? riskMap['value'] ?? riskMap['risk_score']);
     if (level == null && score == null) return 'غير متاح';
     if (level != null && score != null) {
       return '$level • ${score.toStringAsFixed(1)}';
@@ -747,7 +944,7 @@ class _DailyIntelligenceCardState extends State<DailyIntelligenceCard> {
       case 'متوسط':
         return AppColors.warning;
       default:
-        return Colors.white54;
+        return context.palette.textMuted;
     }
   }
 

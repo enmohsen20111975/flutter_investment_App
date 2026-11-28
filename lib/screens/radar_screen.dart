@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/client.dart';
+import '../core/official_links.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/empty_state_widget.dart';
 import 'stock_history_screen.dart';
@@ -312,6 +313,26 @@ class _RadarScreenState extends ConsumerState<RadarScreen> {
                   color: (roc10 ?? 0) >= 0 ? Colors.green : Colors.red,
                   fontWeight: FontWeight.bold,
                 )),
+            IconButton(
+              icon: const Icon(Icons.share_rounded, size: 18),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              tooltip: 'مشاركة',
+              onPressed: () {
+                final phase = (stock['stock_phase']?.toString().isNotEmpty ?? false)
+                    ? stock['stock_phase'].toString()
+                    : path;
+                OfficialLinks.showQuickShareModal(
+                  context,
+                  title: 'رادار السيولة: $ticker',
+                  body: 'السعر: ${price.toStringAsFixed(2)}\n'
+                      'المرحلة: ${phase.isEmpty ? '—' : phase}\n'
+                      'المسار: ${path.isEmpty ? '—' : path}\n'
+                      'نسبة السيولة: ${volRatio.toStringAsFixed(1)}×',
+                );
+              },
+            ),
           ],
         ),
         subtitle: Padding(

@@ -4,6 +4,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'official_links.dart';
 
 /// بناء النص الكامل للمشاركة (مع روابط المنصة الرسمية)
@@ -33,12 +35,19 @@ Map<String, String> buildShareUrls(String title, {String? body, String? url}) {
   };
 }
 
-/// فتح نافذة Participate للمنصة المحددة
-void openShareWindow(String platform, Map<String, String> urls) {
+Future<void> openShareWindow(String platform, Map<String, String> urls) async {
   final url = urls[platform];
   if (url == null) return;
   if (platform == 'copy') {
     Clipboard.setData(ClipboardData(text: url));
+    return;
+  }
+  final uri = Uri.parse(url);
+  if (await canLaunchUrl(uri)) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } else {
+    // fallback to system share
+    await SharePlus.instance.share(ShareParams(text: url));
   }
 }
 
@@ -63,7 +72,12 @@ void showShareSheet(BuildContext context, String title, {String? body, String? u
               _buildSharePlatform('تليجرام', const Color(0xFF0088CC), Icons.send, () => openShareWindow('telegram', urls)),
               _buildSharePlatform('Twitter', Colors.black, Icons.alternate_email, () => openShareWindow('twitter', urls)),
               _buildSharePlatform('LinkedIn', const Color(0xFF0A66C2), Icons.link, () => openShareWindow('linkedin', urls)),
-              _buildSharePlatform('نسخ', Colors.grey, Icons.content_copy, () => openShareWindow('copy', urls)),
+              _buildSharePlatform('نسخ', Colors.grey, Icons.content_copy, () {
+              openShareWindow('copy', urls);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('تم النسخ'), duration: Duration(seconds: 2)),
+              );
+            }),
             ],
           ),
         ],

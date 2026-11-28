@@ -370,9 +370,9 @@ class _CryptoDetailScreenState extends State<CryptoDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: AppTypography.bodySmall),
+          Text(title, style: AppTypography.bodySmall(context)),
           const SizedBox(height: 4),
-          Text(value, style: AppTypography.titleSmall.copyWith(color: color)),
+          Text(value, style: AppTypography.titleSmall(context).copyWith(color: color)),
           if (subtitle.isNotEmpty)
             Text(subtitle,
                 style:
@@ -461,10 +461,10 @@ class _CryptoDetailScreenState extends State<CryptoDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(s['reason'] ?? '',
-                            style: AppTypography.bodyMedium),
+                            style: AppTypography.bodyMedium(context)),
                         const SizedBox(height: 2),
                         Text('قوة: ${s['strength'] ?? '-'}',
-                            style: AppTypography.bodySmall),
+                            style: AppTypography.bodySmall(context)),
                       ],
                     ),
                   ),
@@ -520,8 +520,8 @@ class _CryptoDetailScreenState extends State<CryptoDetailScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(e.key, style: AppTypography.bodyMedium),
-                      Text(e.value, style: AppTypography.titleSmall),
+                      Text(e.key, style: AppTypography.bodyMedium(context)),
+                      Text(e.value, style: AppTypography.titleSmall(context)),
                     ],
                   ),
                 ))

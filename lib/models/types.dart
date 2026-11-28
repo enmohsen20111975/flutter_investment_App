@@ -15,15 +15,6 @@ export 'portfolio.dart';
 export 'watchlist.dart';
 export 'user.dart';
 export 'recommendation.dart';
-export 'zakat.dart';
-export 'sharia.dart'; // Task 28-A Fix 10: Sharia compliance models.
 export 'orderbook.dart';
 export 'disclosure.dart';
 export 'alert_model.dart';
-
-// API Error
-class ApiError {
-  final String message;
-  final int? status;
-  ApiError({required this.message, this.status});
-}

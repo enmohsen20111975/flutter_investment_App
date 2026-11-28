@@ -5,12 +5,17 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../api/cache_manager.dart';
 import '../models/types.dart';
 import '../services/subscription_service.dart';
 import '../widgets/upgrade_modal.dart';
+import '../core/price_level_utils.dart';
+import '../widgets/stock_logo.dart';
+import 'stock_history_screen.dart';
 
 class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({super.key});
@@ -24,21 +29,20 @@ class _PortfolioScreenState extends State<PortfolioScreen>
   @override
   bool get wantKeepAlive => true;
 
-  late Future<PortfolioResponse> _portfolioFuture =
-      GLMApiClient.instance.getMobilePortfolio();
-  late Future<Map<String, dynamic>> _analysisFuture =
-      GLMApiClient.instance.analyzePortfolio();
+  late Future<PortfolioResponse> _portfolioFuture;
   StreamSubscription<String>? _cacheSubscription;
 
   final TextEditingController _symbolController = TextEditingController();
   final TextEditingController _sharesController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
+  final TextEditingController _stopLossController = TextEditingController();
+  final TextEditingController _targetPriceController = TextEditingController();
   Timer? _cacheDebounce;
 
   @override
   void initState() {
     super.initState();
-    _refreshPortfolio();
+    _portfolioFuture = GLMApiClient.instance.getMobilePortfolio();
     _cacheSubscription = ApiCacheManager.instance.updates.where((key) {
       return key == 'portfolio_data' || key == 'user_portfolio_data';
     }).listen((_) {
@@ -60,15 +64,14 @@ class _PortfolioScreenState extends State<PortfolioScreen>
     _symbolController.dispose();
     _sharesController.dispose();
     _priceController.dispose();
+    _stopLossController.dispose();
+    _targetPriceController.dispose();
     super.dispose();
   }
 
   void _refreshPortfolio({bool refreshAnalysis = true}) {
     setState(() {
       _portfolioFuture = GLMApiClient.instance.getMobilePortfolio();
-      if (refreshAnalysis) {
-        _analysisFuture = GLMApiClient.instance.analyzePortfolio();
-      }
     });
   }
 
@@ -89,61 +92,174 @@ class _PortfolioScreenState extends State<PortfolioScreen>
     _symbolController.clear();
     _sharesController.clear();
     _priceController.clear();
+    _stopLossController.clear();
+    _targetPriceController.clear();
+
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.quantumGlass,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: AppColors.quantumGlassBorder),
-        ),
-        title: const Text('إضافة صفقة شراء جديدة',
-            style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildDialogInput(_symbolController, 'رمز السهم (مثال: COMI)'),
-            const SizedBox(height: 10),
-            _buildDialogInput(_sharesController, 'عدد الأسهم', isNumber: true),
-            const SizedBox(height: 10),
-            _buildDialogInput(_priceController, 'سعر الشراء (ج.م)',
-                isNumber: true),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('إلغاء',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.5))),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.quantumEmerald,
-              foregroundColor: Colors.black,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            backgroundColor: context.palette.surfaceMuted,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: context.palette.border),
             ),
-            onPressed: () async {
-              final symbol = _symbolController.text.trim().toUpperCase();
-              final shares = double.tryParse(_sharesController.text) ?? 0.0;
-              final price = double.tryParse(_priceController.text) ?? 0.0;
+            title: Text('إضافة صفقة شراء جديدة',
+                style: TextStyle(color: context.palette.text)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildDialogInput(_symbolController, 'رمز السهم (مثال: COMI)'),
+                  SizedBox(height: 10),
+                  _buildDialogInput(_sharesController, 'عدد الأسهم',
+                      isNumber: true),
+                  SizedBox(height: 10),
+                  _buildDialogInput(_priceController, 'سعر الشراء (ج.م)',
+                      isNumber: true),
+                  SizedBox(height: 10),
+                  _buildDialogInput(_stopLossController, 'سعر وقف الخسارة (اختياري)',
+                      isNumber: true),
+                  SizedBox(height: 10),
+                  _buildDialogInput(_targetPriceController, 'السعر المستهدف (اختياري)',
+                      isNumber: true),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed:
+                    isSubmitting ? null : () => Navigator.pop(dialogContext),
+                child: Text('إلغاء',
+                    style: TextStyle(
+                        color: context.palette.text.withValues(alpha: 0.5))),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.quantumEmerald,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        final symbol =
+                            _symbolController.text.trim().toUpperCase();
+                        final shares =
+                            double.tryParse(_sharesController.text) ?? 0.0;
+                        final price =
+                            double.tryParse(_priceController.text) ?? 0.0;
+                        final stopLoss =
+                            double.tryParse(_stopLossController.text);
+                        final targetPrice =
+                            double.tryParse(_targetPriceController.text);
 
-              if (symbol.isNotEmpty && shares > 0 && price > 0) {
-                Navigator.pop(context);
-                try {
-                  await GLMApiClient.instance.addToPortfolio({
-                    'ticker': symbol,
-                    'avg_price': price,
-                    'shares': shares,
-                  });
-                  _refreshPortfolio(refreshAnalysis: false);
-                } catch (e) {
-                  debugPrint('[Portfolio] Add error: $e');
-                }
-              }
-            },
-            child: const Text('حفظ الصفقة'),
-          ),
-        ],
+                        if (symbol.isEmpty || shares <= 0 || price <= 0) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: context.palette.surface,
+                                content: Text(
+                                    'يرجى إدخال رمز السهم وعدد الأسهم وسعر الشراء',
+                                    style: TextStyle(color: context.palette.text)),
+                              ),
+                            );
+                          }
+                          return;
+                        }
+
+                        // Validate stop-loss < buy price for BUY orders
+                        if (stopLoss != null && stopLoss > 0 && stopLoss >= price) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: context.palette.surface,
+                                content: Text(
+                                    'سعر وقف الخسارة يجب أن يكون أقل من سعر الشراء',
+                                    style: TextStyle(color: AppColors.quantumCrimson)),
+                              ),
+                            );
+                          }
+                          return;
+                        }
+
+                        // Validate target price > buy price for BUY orders
+                        if (targetPrice != null && targetPrice > 0 && targetPrice <= price) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: context.palette.surface,
+                                content: Text(
+                                    'السعر المستهدف يجب أن يكون أكبر من سعر الشراء',
+                                    style: TextStyle(color: AppColors.quantumCrimson)),
+                              ),
+                            );
+                          }
+                          return;
+                        }
+
+                        setDialogState(() => isSubmitting = true);
+                        try {
+                          final payload = {
+                            'ticker': symbol,
+                            'avg_price': price,
+                            'shares': shares,
+                          };
+                          if (stopLoss != null && stopLoss > 0) {
+                            payload['stop_loss'] = stopLoss;
+                          }
+                          if (targetPrice != null && targetPrice > 0) {
+                            payload['target_price'] = targetPrice;
+                          }
+                          await GLMApiClient.instance.addToPortfolio(payload);
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          _refreshPortfolio(refreshAnalysis: false);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: context.palette.surface,
+                                content: Text(
+                                    'تمت إضافة صفقة $symbol بنجاح',
+                                    style:
+                                        TextStyle(color: context.palette.text)),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          debugPrint('[Portfolio] Add error: $e');
+                          if (dialogContext.mounted) {
+                            setDialogState(() => isSubmitting = false);
+                          }
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                backgroundColor: context.palette.surface,
+                                content: Text(
+                                    'فشل حفظ الصفقة: $e',
+                                    style: TextStyle(
+                                        color: AppColors.quantumCrimson)),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                child: isSubmitting
+                    ? SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.black),
+                      )
+                    : Text('حفظ الصفقة'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -155,18 +271,117 @@ class _PortfolioScreenState extends State<PortfolioScreen>
       keyboardType: isNumber
           ? const TextInputType.numberWithOptions(decimal: true)
           : TextInputType.text,
-      style: const TextStyle(color: Colors.white),
+      style: TextStyle(color: context.palette.text),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(color: Colors.white38),
+        hintStyle: TextStyle(color: context.palette.textMuted),
         filled: true,
-        fillColor: AppColors.quantumSurface,
+        fillColor: context.palette.surface,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: AppColors.quantumGlassBorder),
+          borderSide: BorderSide(color: context.palette.border),
         ),
       ),
     );
+  }
+
+  Future<void> _confirmDeleteLots(
+      AggregatedPortfolioPosition pos) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: context.palette.surfaceMuted,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: context.palette.border),
+        ),
+        title: Text(
+          pos.lotCount > 1
+              ? 'حذف جميع صفقات ${pos.stockSymbol}'
+              : 'حذف صفقة ${pos.stockSymbol}',
+          style: TextStyle(color: context.palette.text, fontSize: 16),
+        ),
+        content: Text(
+          pos.lotCount > 1
+              ? 'سيتم حذف ${pos.lotCount} صفقات لهذا السهم من المحفظة. هل أنت متأكد؟'
+              : 'هل تريد حذف هذه الصفقة من المحفظة؟',
+          style: TextStyle(color: context.palette.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('إلغاء',
+                style: TextStyle(
+                    color: context.palette.text.withValues(alpha: 0.6))),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.quantumCrimson,
+              foregroundColor: context.palette.text,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('حذف'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      for (final lot in pos.lots) {
+        if (lot.id.isNotEmpty) {
+          await GLMApiClient.instance.removeMobilePortfolio(lot.id);
+        }
+      }
+      _refreshPortfolio();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: context.palette.surface,
+            content: Text('تم حذف ${pos.stockSymbol} من المحفظة',
+                style: TextStyle(color: context.palette.text)),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('[Portfolio] Delete error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: context.palette.surface,
+            content: Text('فشل الحذف: $e',
+                style: TextStyle(color: AppColors.quantumCrimson)),
+          ),
+        );
+      }
+    }
+  }
+
+  /// Computes real sector allocation from the portfolio positions.
+  /// Groups by [PortfolioPosition.sector] (fallback 'أخرى'), weighted by
+  /// market value (fallback cost basis), and returns descending percentages.
+  List<MapEntry<String, double>> _computeSectorAllocation(
+      List<PortfolioPosition> positions) {
+    final Map<String, double> weights = {};
+    double total = 0;
+    for (final p in positions) {
+      final sector = (p.sector ?? '').trim().isNotEmpty
+          ? p.sector!.trim()
+          : 'أخرى';
+      final weight = (p.marketValue != null && p.marketValue! > 0)
+          ? p.marketValue!
+          : (p.costBasis > 0 ? p.costBasis : 0);
+      if (weight <= 0) continue;
+      weights[sector] = (weights[sector] ?? 0) + weight;
+      total += weight;
+    }
+    if (total <= 0) return const [];
+    final entries = weights.entries
+        .map((e) => MapEntry(e.key, (e.value / total) * 100))
+        .toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return entries;
   }
 
   @override
@@ -191,18 +406,20 @@ class _PortfolioScreenState extends State<PortfolioScreen>
         final double totalCost = summary?.totalCostBasis ??
             positions.fold<double>(0.0, (s, p) => s + p.costBasis);
         final isUp = (totalGain ?? 0) >= 0;
+        final aggregated = aggregateBySymbol(positions);
+        final sectorAllocation = _computeSectorAllocation(positions);
 
         return Scaffold(
-          backgroundColor: AppColors.quantumBg,
+          backgroundColor: context.palette.background,
           appBar: AppBar(
-            backgroundColor: AppColors.quantumSurface,
+            backgroundColor: context.palette.surface,
             elevation: 0,
-            title: const Text('إدارة المحفظة الاستثمارية',
+            title: Text('إدارة المحفظة الاستثمارية',
                 style: TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold)),
+                    color: context.palette.text, fontWeight: FontWeight.bold)),
             actions: [
               IconButton(
-                icon: const Icon(Icons.add_chart_sharp,
+                icon: Icon(Icons.add_chart_sharp,
                     color: AppColors.quantumEmerald),
                 onPressed: _showAddTransactionDialog,
               ),
@@ -210,7 +427,7 @@ class _PortfolioScreenState extends State<PortfolioScreen>
           ),
           body: () {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
+              return Center(
                   child: CircularProgressIndicator(
                       color: AppColors.quantumEmerald));
             }
@@ -220,18 +437,18 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline,
+                    Icon(Icons.error_outline,
                         size: 48, color: AppColors.quantumCrimson),
-                    const SizedBox(height: 12),
-                    const Text('حدث خطأ في تحميل بيانات المحفظة',
-                        style: TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
+                    Text('حدث خطأ في تحميل بيانات المحفظة',
+                        style: TextStyle(color: context.palette.textSecondary)),
+                    SizedBox(height: 12),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.quantumEmerald,
                           foregroundColor: Colors.black),
                       onPressed: _refreshPortfolio,
-                      child: const Text('إعادة المحاولة'),
+                      child: Text('إعادة المحاولة'),
                     ),
                   ],
                 ),
@@ -240,7 +457,7 @@ class _PortfolioScreenState extends State<PortfolioScreen>
 
             return RefreshIndicator(
               color: AppColors.quantumEmerald,
-              backgroundColor: AppColors.quantumGlass,
+              backgroundColor: context.palette.surfaceMuted,
               onRefresh: () async => _refreshPortfolio(),
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -249,9 +466,9 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: AppColors.quantumGlass,
+                      color: context.palette.surfaceMuted,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.quantumGlassBorder),
+                      border: Border.all(color: context.palette.border),
                       boxShadow: [
                         BoxShadow(
                           color: AppColors.quantumEmerald.withValues(alpha: 0.05),
@@ -270,8 +487,8 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                               totalValue != null
                                   ? 'إجمالي قيمة المحفظة'
                                   : 'التكلفة الإجمالية (أسعار غير مكتملة)',
-                              style: const TextStyle(
-                                  color: Colors.white70, fontSize: 13),
+                              style: TextStyle(
+                                  color: context.palette.textSecondary, fontSize: 13),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -302,30 +519,30 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        SizedBox(height: 8),
                         Text(
                           totalValue != null
                               ? '${totalValue.toStringAsFixed(2)} ج.م'
                               : '${totalCost.toStringAsFixed(2)} ج.م (التكلفة)',
-                          style: const TextStyle(
-                              color: Colors.white,
+                          style: TextStyle(
+                              color: context.palette.text,
                               fontSize: 26,
                               fontWeight: FontWeight.bold),
                         ),
                         if (hasMissingPrices && positions.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          const Text(
+                          SizedBox(height: 6),
+                          Text(
                             'بعض المراكز لا يتوفر لها سعر حالي — لا يتم احتساب قيمة سوقية مؤكدة أو ربح/خسارة غير حقيقية.',
                             style: TextStyle(
                                 color: AppColors.warning, fontSize: 11),
                           ),
                         ],
-                        const SizedBox(height: 12),
+                        SizedBox(height: 12),
                         Row(
                           children: [
                             Text('إجمالي الأرباح/الخسائر: ',
                                 style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.5),
+                                    color: context.palette.text.withValues(alpha: 0.5),
                                     fontSize: 12)),
                             Text(
                               totalGain != null
@@ -343,86 +560,29 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                             ),
                           ],
                         ),
+                        SizedBox(height: 10),
+                        _buildPnLBreakdown(positions),
                       ],
                     ),
                   ),
 
-                  const SizedBox(height: 20),
+                  SizedBox(height: 20),
 
-                  // Sector Allocation Summary Bar
-                  FutureBuilder<Map<String, dynamic>>(
-                    future: _analysisFuture,
-                    builder: (context, analysisSnap) {
-                      final analysis = analysisSnap.data;
-                      if (analysis == null ||
-                          analysis['diversification'] == null) {
-                        return const SizedBox.shrink();
-                      }
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('توزيع الأصول حسب القطاع',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16)),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: AppColors.quantumGlass,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                  color: AppColors.quantumGlassBorder),
-                            ),
-                            child: Column(
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: const [
-                                    Text('البنوك والخدمات المالية',
-                                        style: TextStyle(
-                                            color: Colors.white70,
-                                            fontSize: 12)),
-                                    Text('45%',
-                                        style: TextStyle(
-                                            color: AppColors.quantumGold,
-                                            fontWeight: FontWeight.bold)),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: const LinearProgressIndicator(
-                                    value: 0.45,
-                                    backgroundColor: AppColors.quantumSurface,
-                                    color: AppColors.quantumGold,
-                                    minHeight: 8,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                      );
-                    },
-                  ),
-
+                  // Portfolio Donut Chart — real distribution by sector
+                  _buildPortfolioDonut(sectorAllocation),
                   // Holdings Header & Add Action
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('أسهم المحفظة الحالية',
+                      Text('أسهم المحفظة الحالية',
                           style: TextStyle(
-                              color: Colors.white,
+                              color: context.palette.text,
                               fontWeight: FontWeight.bold,
                               fontSize: 16)),
                       TextButton.icon(
-                        icon: const Icon(Icons.add,
+                        icon: Icon(Icons.add,
                             color: AppColors.quantumEmerald, size: 18),
-                        label: const Text('صفقة جديدة',
+                        label: Text('صفقة جديدة',
                             style: TextStyle(
                                 color: AppColors.quantumEmerald,
                                 fontWeight: FontWeight.bold)),
@@ -430,43 +590,43 @@ class _PortfolioScreenState extends State<PortfolioScreen>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(height: 10),
 
                   // Holdings List
-                  if (portfolio?.positions.isEmpty ?? true)
+                  if (aggregated.isEmpty)
                     Container(
                       padding: const EdgeInsets.all(32),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: AppColors.quantumGlass,
+                        color: context.palette.surfaceMuted,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.quantumGlassBorder),
+                        border: Border.all(color: context.palette.border),
                       ),
                       child: Column(
                         children: [
-                          const Icon(Icons.account_balance_wallet_outlined,
-                              size: 48, color: Colors.white38),
-                          const SizedBox(height: 12),
-                          const Text('لا توجد أسهم في المحفظة حالياً',
-                              style: TextStyle(color: Colors.white70)),
-                          const SizedBox(height: 12),
+                          Icon(Icons.account_balance_wallet_outlined,
+                              size: 48, color: context.palette.textMuted),
+                          SizedBox(height: 12),
+                          Text('لا توجد أسهم في المحفظة حالياً',
+                              style: TextStyle(color: context.palette.textSecondary)),
+                          SizedBox(height: 12),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.quantumEmerald,
                               foregroundColor: Colors.black,
                             ),
                             onPressed: _showAddTransactionDialog,
-                            child: const Text('إضافة أول صفقة'),
+                            child: Text('إضافة أول صفقة'),
                           ),
                         ],
                       ),
                     )
                   else
-                    ...(portfolio!.positions.map((pos) {
+                    ...(aggregated.map((pos) {
                       final name = pos.stockName ?? pos.stockSymbol;
                       final symbol = pos.stockSymbol;
-                      final shares = pos.shares;
-                      final buyPrice = pos.avgCost;
+                      final shares = pos.totalShares;
+                      final buyPrice = pos.weightedAvgCost;
                       final double? currentPrice = pos.currentPrice;
                       final double? gain = pos.unrealizedPnl ??
                           (currentPrice != null
@@ -480,100 +640,255 @@ class _PortfolioScreenState extends State<PortfolioScreen>
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: AppColors.quantumGlass,
+                          color: context.palette.surfaceMuted,
                           borderRadius: BorderRadius.circular(14),
                           border:
-                              Border.all(color: AppColors.quantumGlassBorder),
+                              Border.all(color: context.palette.border),
                         ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: AppColors.quantumSurface,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                    color: AppColors.quantumGlassBorder),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                symbol,
-                                style: const TextStyle(
-                                    color: AppColors.quantumGold,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12),
-                              ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  StockHistoryScreen(ticker: symbol),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(name,
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                      '$shares سهم • متوسط الشراء $buyPrice ج.م',
-                                      style: TextStyle(
-                                          color: Colors.white.withValues(alpha: 0.5),
-                                          fontSize: 11)),
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
                               children: [
-                                if (currentPrice != null) ...[
-                                  Text(
-                                      '${(shares * currentPrice).toStringAsFixed(2)} ج.م',
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${posUp ? '+' : ''}${gain!.toStringAsFixed(2)} (${gainPercent!.toStringAsFixed(2)}%)',
-                                    style: TextStyle(
-                                      color: posUp
-                                          ? AppColors.quantumEmerald
-                                          : AppColors.quantumCrimson,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 11,
+                                Row(
+                                  children: [
+                                    StockLogoWidget(
+                                      ticker: symbol,
+                                      sector: pos.sector,
+                                      size: 44,
+                                      borderRadius: 10,
                                     ),
-                                  ),
-                                  if (pos.priceStatus == 'stale')
-                                    const Text(
-                                      'سعر قديم',
-                                      style: TextStyle(
-                                          color: AppColors.warning,
-                                          fontSize: 10),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(name,
+                                                    style: TextStyle(
+                                                        color: context.palette.text,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        fontSize: 14),
+                                                    overflow:
+                                                        TextOverflow.ellipsis),
+                                              ),
+                                              if (pos.lotCount > 1) ...[
+                                                SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors
+                                                        .quantumEmerald
+                                                        .withValues(alpha: 0.2),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            6),
+                                                  ),
+                                                  child: Text(
+                                                    '${pos.lotCount} صفقات',
+                                                    style: TextStyle(
+                                                        color: AppColors
+                                                            .quantumEmerald,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        fontSize: 10),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          SizedBox(height: 2),
+                                          Text(
+                                              '$shares سهم • متوسط الشراء ${buyPrice.toStringAsFixed(2)} ج.م',
+                                              style: TextStyle(
+                                                  color: context.palette.text
+                                                      .withValues(alpha: 0.5),
+                                                  fontSize: 11)),
+                                          if (pos.stopLoss != null &&
+                                              pos.stopLoss! > 0) ...[
+                                            SizedBox(height: 4),
+                                            Builder(builder: (_) {
+                                              final sl = resolveStopLossPrice(
+                                                rawStopLoss: pos.stopLoss,
+                                                referencePrice: buyPrice,
+                                              );
+                                              final breached = currentPrice !=
+                                                      null &&
+                                                  currentPrice > 0 &&
+                                                  currentPrice <= pos.stopLoss!;
+                                              final color = breached
+                                                  ? AppColors.quantumCrimson
+                                                  : AppColors.warning;
+                                              final slText = sl != null
+                                                  ? formatStopLoss(
+                                                          stopLoss: sl,
+                                                          referencePrice:
+                                                              buyPrice) ??
+                                                      '${sl.toStringAsFixed(2)} ج.م'
+                                                  : '${pos.stopLoss!.toStringAsFixed(2)} ج.م';
+                                              return Container(
+                                                padding: const EdgeInsets
+                                                    .symmetric(
+                                                    horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: color.withValues(
+                                                      alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                      color: color.withValues(
+                                                          alpha: 0.4)),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                        breached
+                                                            ? Icons
+                                                                .warning_amber_rounded
+                                                            : Icons
+                                                                .shield_outlined,
+                                                        size: 11,
+                                                        color: color),
+                                                    SizedBox(width: 3),
+                                                    Text(
+                                                      'وقف الخسارة: $slText',
+                                                      style: TextStyle(
+                                                          color: color,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 10),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                            }),
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                ] else ...[
-                                  const Text(
-                                    'السعر غير متاح',
-                                    style: TextStyle(
-                                        color: AppColors.warning,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'التكلفة ${(shares * buyPrice).toStringAsFixed(2)} ج.م',
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.6),
-                                      fontSize: 11,
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        if (currentPrice != null) ...[
+                                          Text(
+                                              '${((pos.marketValue ?? (shares * currentPrice))).toStringAsFixed(2)} ج.م',
+                                              style: TextStyle(
+                                                  color: context.palette.text,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 14)),
+                                          SizedBox(height: 2),
+                                          Text(
+                                            '${posUp ? '+' : ''}${gain!.toStringAsFixed(2)} (${gainPercent!.toStringAsFixed(2)}%)',
+                                            style: TextStyle(
+                                              color: posUp
+                                                  ? AppColors.quantumEmerald
+                                                  : AppColors.quantumCrimson,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                          if (pos.priceStatus == 'stale')
+                                            Text(
+                                              'سعر قديم',
+                                              style: TextStyle(
+                                                  color: AppColors.warning,
+                                                  fontSize: 10),
+                                            ),
+                                        ] else ...[
+                                          Text(
+                                            'السعر غير متاح',
+                                            style: TextStyle(
+                                                color: AppColors.warning,
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 12),
+                                          ),
+                                          SizedBox(height: 2),
+                                          Text(
+                                            'التكلفة ${pos.totalCost.toStringAsFixed(2)} ج.م',
+                                            style: TextStyle(
+                                              color: context.palette.text
+                                                  .withValues(alpha: 0.6),
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
-                                  ),
+                                    IconButton(
+                                      icon: Icon(Icons.delete_outline,
+                                          color: AppColors.quantumCrimson,
+                                          size: 20),
+                                      onPressed: () =>
+                                          _confirmDeleteLots(pos),
+                                    ),
+                                  ],
+                                ),
+                                if (pos.lotCount > 1) ...[
+                                  SizedBox(height: 10),
+                                  Divider(
+                                      color: context.palette.border,
+                                      height: 1),
+                                  SizedBox(height: 8),
+                                  ...pos.lots.map((lot) => Padding(
+                                        padding: const EdgeInsets.only(
+                                            bottom: 4),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${lot.shares} سهم @ ${lot.avgCost.toStringAsFixed(2)} ج.م',
+                                                style: TextStyle(
+                                                    color: context.palette.text
+                                                        .withValues(alpha: 0.6),
+                                                    fontSize: 11),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              icon: Icon(
+                                                  Icons.close,
+                                                  color: AppColors
+                                                      .quantumCrimson,
+                                                  size: 16),
+                                              onPressed: () =>
+                                                  _confirmDeleteLots(
+                                                AggregatedPortfolioPosition(
+                                                  stockSymbol: lot.stockSymbol,
+                                                  stockName: lot.stockName,
+                                                  sector: lot.sector,
+                                                  totalShares: lot.shares,
+                                                  totalCost: lot.costBasis,
+                                                  weightedAvgCost:
+                                                      lot.avgCost,
+                                                  lots: [lot],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )),
                                 ],
                               ],
                             ),
-                          ],
+                          ),
                         ),
                       );
                     }).toList()),
@@ -583,6 +898,173 @@ class _PortfolioScreenState extends State<PortfolioScreen>
           }(),
         );
       },
+    );
+  }
+
+  // ── Profit/Loss mini breakdown bar in the header card ──
+  Widget _buildPnLBreakdown(List<PortfolioPosition> positions) {
+    double profitValue = 0;
+    double lossValue = 0;
+    for (final p in positions) {
+      final mv = (p.marketValue != null && p.marketValue! > 0)
+          ? p.marketValue!
+          : p.costBasis;
+      if (mv <= 0) continue;
+      if ((p.unrealizedPnl ?? 0) >= 0) {
+        profitValue += mv;
+      } else {
+        lossValue += mv;
+      }
+    }
+    final total = profitValue + lossValue;
+    if (total <= 0) return SizedBox.shrink();
+    final greenPct = profitValue / total;
+    final greenFlex = (greenPct * 100).round().clamp(1, 99);
+    final redFlex = 100 - greenFlex;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'توزيع الأداء: ${(greenPct * 100).toStringAsFixed(0)}% مراكز رابحة',
+          style: TextStyle(color: context.palette.textSecondary, fontSize: 12),
+        ),
+        SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              flex: greenFlex,
+              child: Container(
+                height: 8,
+                color: AppColors.quantumEmerald,
+              ),
+            ),
+            Expanded(
+              flex: redFlex,
+              child: Container(
+                height: 8,
+                color: AppColors.quantumCrimson,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ── Portfolio Donut Chart — real distribution by sector (fl_chart PieChart) ──
+  Widget _buildPortfolioDonut(List<MapEntry<String, double>> entries) {
+    if (entries.isEmpty) return SizedBox.shrink();
+    final total = entries.fold<double>(0, (s, e) => s + e.value);
+    if (total <= 0) return SizedBox.shrink();
+
+    final colors = [
+      AppColors.primary,
+      AppColors.secondary,
+      AppColors.accent,
+      AppColors.info,
+      AppColors.warning,
+      AppColors.danger,
+      AppColors.success,
+      AppColors.primaryLight,
+      AppColors.secondaryLight,
+      AppColors.accentLight,
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.palette.surfaceMuted,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('توزيع المحفظة حسب القطاع',
+              style: TextStyle(
+                  color: context.palette.text,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16)),
+          SizedBox(height: 14),
+          SizedBox(
+            height: 210,
+            child: Row(
+              children: [
+                Expanded(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: PieChart(
+                      PieChartData(
+                        pieTouchData: PieTouchData(enabled: true),
+                        centerSpaceRadius: 42,
+                        sectionsSpace: 3,
+                        borderData: FlBorderData(show: false),
+                        sections: List.generate(entries.length, (i) {
+                          final e = entries[i];
+                          final pct = total > 0 ? (e.value / total * 100) : 0;
+                          return PieChartSectionData(
+                            value: e.value,
+                            color: colors[i % colors.length],
+                            title: '${pct.toStringAsFixed(0)}%',
+                            radius: 76,
+                            titleStyle: TextStyle(
+                                color: context.palette.text,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 10),
+                            titlePositionPercentageOffset: 0.6,
+                          );
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(entries.length, (i) {
+                      final e = entries[i];
+                      final pct = total > 0 ? (e.value / total * 100) : 0;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 11,
+                              height: 11,
+                              decoration: BoxDecoration(
+                                color: colors[i % colors.length],
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                e.key,
+                                style: TextStyle(
+                                    color: context.palette.text,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              '${pct.toStringAsFixed(0)}%',
+                              style:
+                                  TextStyle(color: context.palette.textSecondary, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

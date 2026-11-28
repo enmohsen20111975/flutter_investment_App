@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../api/cache_manager.dart';
 import '../models/types.dart';
+import '../widgets/stock_logo.dart';
+import '../widgets/market_badge.dart';
 import 'stock_history_screen.dart';
 
 class StocksScreen extends StatefulWidget {
@@ -197,14 +200,21 @@ class _StocksScreenState extends State<StocksScreen>
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: context.palette.background,
         appBar: AppBar(
-          backgroundColor: AppColors.surface,
+          backgroundColor: context.palette.surface,
           elevation: 0,
-          title: Text(_marketTitle,
-              style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.text)),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_marketTitle,
+                  style: TextStyle(fontWeight: FontWeight.w800, color: context.palette.text)),
+              SizedBox(width: 8),
+              MarketBadgeWidget(marketCode: _activeMarket, height: 22, showCode: true),
+            ],
+          ),
           leading: IconButton(
-              icon: const Icon(Icons.arrow_back, color: AppColors.text),
+              icon: Icon(Icons.arrow_back, color: context.palette.text),
               onPressed: () => Navigator.pop(context)),
         ),
         body: Column(
@@ -212,30 +222,30 @@ class _StocksScreenState extends State<StocksScreen>
             // Search bar
             Container(
               padding: const EdgeInsets.all(12),
-              color: AppColors.surface,
+              color: context.palette.surface,
               child: TextField(
                 controller: _searchCtrl,
-                style: const TextStyle(color: AppColors.text),
+                style: TextStyle(color: context.palette.text),
                 decoration: InputDecoration(
                   hintText: 'ابحث عن سهم...',
-                  hintStyle: const TextStyle(color: AppColors.textMuted),
-                  prefixIcon: const Icon(Icons.search, size: 20, color: AppColors.textMuted),
+                  hintStyle: TextStyle(color: context.palette.textMuted),
+                  prefixIcon: Icon(Icons.search, size: 20, color: context.palette.textMuted),
                   suffixIcon: _query.isNotEmpty
                       ? IconButton(
-                          icon: const Icon(Icons.clear, color: AppColors.textMuted),
+                          icon: Icon(Icons.clear, color: context.palette.textMuted),
                           onPressed: () {
                             _searchCtrl.clear();
                             _onSearchChanged('');
                           })
                       : null,
                   filled: true,
-                  fillColor: AppColors.surfaceMuted,
+                  fillColor: context.palette.surfaceMuted,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: AppColors.border)),
+                      borderSide: BorderSide(color: context.palette.border)),
                   enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: AppColors.border)),
+                      borderSide: BorderSide(color: context.palette.border)),
                 ),
                 onChanged: _onSearchChanged,
               ),
@@ -243,7 +253,7 @@ class _StocksScreenState extends State<StocksScreen>
             // Movement toggle + filter
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              color: AppColors.surface,
+              color: context.palette.surface,
               child: Row(children: [
                 Expanded(
                   child: SegmentedButton<String>(
@@ -254,7 +264,7 @@ class _StocksScreenState extends State<StocksScreen>
                           if (_movementFilter == 'losers') return AppColors.danger.withValues(alpha: 0.2);
                           return AppColors.primary.withValues(alpha: 0.25);
                         }
-                        return AppColors.surfaceMuted;
+                        return context.palette.surfaceMuted;
                       }),
                       foregroundColor: WidgetStateProperty.resolveWith((states) {
                         if (states.contains(WidgetState.selected)) {
@@ -262,10 +272,10 @@ class _StocksScreenState extends State<StocksScreen>
                           if (_movementFilter == 'losers') return AppColors.danger;
                           return AppColors.primaryLight;
                         }
-                        return AppColors.textSecondary;
+                        return context.palette.textSecondary;
                       }),
                       side: WidgetStateProperty.all(
-                        const BorderSide(color: AppColors.border),
+                        BorderSide(color: context.palette.border),
                       ),
                     ),
                     segments: const [
@@ -283,7 +293,7 @@ class _StocksScreenState extends State<StocksScreen>
                 IconButton(
                   icon: Icon(
                       _showMovers ? Icons.visibility_off : Icons.visibility,
-                      color: AppColors.textMuted),
+                      color: context.palette.textMuted),
                   onPressed: () => setState(() => _showMovers = !_showMovers),
                 ),
               ]),
@@ -312,7 +322,7 @@ class _StocksScreenState extends State<StocksScreen>
       future: _movementFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SliverToBoxAdapter(
+          return SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(16),
               child: Center(
@@ -345,7 +355,7 @@ class _StocksScreenState extends State<StocksScreen>
                         ? 'لا توجد أسهم منخفضة حالياً'
                         : 'لا توجد بيانات نشاط حالياً',
                 style:
-                    const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                    TextStyle(color: context.palette.textMuted, fontSize: 12),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -359,7 +369,7 @@ class _StocksScreenState extends State<StocksScreen>
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               itemCount: movers.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, __) => SizedBox(width: 8),
               itemBuilder: (_, i) {
                 final m = movers[i] is Map ? movers[i] as Map : {};
                 final ticker =
@@ -375,22 +385,24 @@ class _StocksScreenState extends State<StocksScreen>
                   width: 120,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: AppColors.surface,
+                    color: context.palette.surface,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.border),
+                    border: Border.all(color: context.palette.border),
                   ),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
+                      StockLogoWidget(ticker: ticker, size: 32, borderRadius: 8),
+                      SizedBox(height: 6),
                       Text(ticker,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.text),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 13, color: context.palette.text),
                           overflow: TextOverflow.ellipsis,
                           maxLines: 1),
-                      const SizedBox(height: 4),
+                      SizedBox(height: 4),
                       Text(price.toStringAsFixed(2),
-                          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                      const SizedBox(height: 4),
+                          style: TextStyle(fontSize: 12, color: context.palette.textSecondary)),
+                      SizedBox(height: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
@@ -399,15 +411,26 @@ class _StocksScreenState extends State<StocksScreen>
                               .withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: Text(
-                          '${isUp ? '+' : ''}${change.toStringAsFixed(2)}%',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color:
-                                  isUp ? AppColors.success : AppColors.danger),
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isUp ? Icons.arrow_upward : Icons.arrow_downward,
+                              size: 10,
+                              color: isUp ? AppColors.success : AppColors.danger,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              '${isUp ? '+' : ''}${change.toStringAsFixed(2)}%',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color:
+                                      isUp ? AppColors.success : AppColors.danger),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -426,7 +449,7 @@ class _StocksScreenState extends State<StocksScreen>
       future: _stocksFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SliverToBoxAdapter(
+          return SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(32),
               child: Center(
@@ -443,15 +466,15 @@ class _StocksScreenState extends State<StocksScreen>
                 padding: const EdgeInsets.all(32),
                 child: Column(
                   children: [
-                    const Icon(Icons.error_outline,
+                    Icon(Icons.error_outline,
                         size: 48, color: AppColors.danger),
-                    const SizedBox(height: 12),
-                    const Text('حدث خطأ في جلب بيانات الأسهم',
-                        style: TextStyle(color: AppColors.textMuted)),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
+                    Text('حدث خطأ في جلب بيانات الأسهم',
+                        style: TextStyle(color: context.palette.textMuted)),
+                    SizedBox(height: 12),
                     ElevatedButton(
                       onPressed: _refreshData,
-                      child: const Text('إعادة المحاولة'),
+                      child: Text('إعادة المحاولة'),
                     ),
                   ],
                 ),
@@ -470,7 +493,7 @@ class _StocksScreenState extends State<StocksScreen>
                   _query.isEmpty
                       ? 'لا توجد أسهم متاحة'
                       : 'لا توجد نتائج لـ "$_query"',
-                  style: const TextStyle(color: AppColors.textMuted),
+                  style: TextStyle(color: context.palette.textMuted),
                 ),
               ),
             ),
@@ -502,9 +525,9 @@ class _StockCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8, left: 12, right: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: context.palette.border),
       ),
       child: InkWell(
         onTap: () => Navigator.push(
@@ -512,40 +535,88 @@ class _StockCard extends StatelessWidget {
             MaterialPageRoute(
                 builder: (_) => StockHistoryScreen(ticker: stock.ticker))),
         child: Row(children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: (isUp ? AppColors.success : AppColors.danger)
-                  .withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(isUp ? Icons.trending_up : Icons.trending_down,
-                color: isUp ? AppColors.success : AppColors.danger, size: 20),
+          StockLogoWidget(
+            ticker: stock.ticker,
+            iconUrl: stock.iconUrl,
+            sector: stock.sector,
+            size: 40,
+            borderRadius: 10,
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12),
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(stock.nameAr ?? stock.name ?? stock.ticker,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.text)),
-                if (stock.ticker.isNotEmpty)
-                  Text(stock.ticker,
-                      style: const TextStyle(
-                          fontSize: 11, color: AppColors.textMuted)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14, color: context.palette.text)),
+                SizedBox(height: 2),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(stock.ticker,
+                        style: TextStyle(
+                            fontSize: 11, color: context.palette.textMuted)),
+                    if (stock.sector != null && stock.sector!.isNotEmpty) ...[
+                      SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryMuted,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.45),
+                              width: 1),
+                        ),
+                        child: Text(
+                          stock.sector!,
+                          style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primaryLight),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ])),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Text(price,
                 style:
-                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.text)),
+                    TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: context.palette.text)),
             if (changePercent != 0)
-              Text('${isUp ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
-                  style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: isUp ? AppColors.success : AppColors.danger)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (isUp ? AppColors.success : AppColors.danger)
+                      .withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                      color: (isUp ? AppColors.success : AppColors.danger)
+                          .withValues(alpha: 0.45),
+                      width: 1),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isUp ? Icons.arrow_upward : Icons.arrow_downward,
+                      size: 10,
+                      color: isUp ? AppColors.success : AppColors.danger,
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      '${isUp ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: isUp ? AppColors.success : AppColors.danger),
+                    ),
+                  ],
+                ),
+              ),
           ]),
         ]),
       ),

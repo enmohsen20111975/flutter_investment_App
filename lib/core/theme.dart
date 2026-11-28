@@ -5,7 +5,6 @@
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
-import '../theme/typography.dart';
 
 class AppThemeCore {
   AppThemeCore._();
@@ -89,19 +88,19 @@ class AppThemeCore {
           selectedLabelStyle: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, fontFamily: 'Cairo'),
           unselectedLabelStyle: TextStyle(fontSize: 10, fontFamily: 'Cairo'),
         ),
-        textTheme: TextTheme(
-          displayLarge: AppTypography.headline1,
-          displayMedium: AppTypography.headline2,
-          displaySmall: AppTypography.headline3,
-          headlineMedium: AppTypography.headline4,
-          titleLarge: AppTypography.titleLarge,
-          titleMedium: AppTypography.titleMedium,
-          titleSmall: AppTypography.titleSmall,
-          bodyLarge: AppTypography.bodyLarge,
-          bodyMedium: AppTypography.bodyMedium,
-          bodySmall: AppTypography.bodySmall,
-          labelLarge: AppTypography.labelLarge,
-          labelSmall: AppTypography.labelSmall,
+        textTheme: const TextTheme(
+          displayLarge: TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: AppColors.text, fontFamily: 'Cairo'),
+          displayMedium: TextStyle(fontSize: 36, fontWeight: FontWeight.w700, color: AppColors.text, fontFamily: 'Cairo'),
+          displaySmall: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: AppColors.text, fontFamily: 'Cairo'),
+          headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: AppColors.text, fontFamily: 'Cairo'),
+          titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.text, fontFamily: 'Cairo'),
+          titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.text, fontFamily: 'Cairo'),
+          titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.text, fontFamily: 'Cairo'),
+          bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: AppColors.text, fontFamily: 'Cairo'),
+          bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: AppColors.textSecondary, fontFamily: 'Cairo'),
+          bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: AppColors.textMuted, fontFamily: 'Cairo'),
+          labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSecondary, fontFamily: 'Cairo'),
+          labelSmall: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: AppColors.textMuted, fontFamily: 'Cairo'),
         ),
       );
 
@@ -184,19 +183,19 @@ class AppThemeCore {
           selectedLabelStyle: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, fontFamily: 'Cairo'),
           unselectedLabelStyle: TextStyle(fontSize: 10, fontFamily: 'Cairo'),
         ),
-        textTheme: TextTheme(
-          displayLarge: AppTypography.headline1.copyWith(color: AppColors.textDark),
-          displayMedium: AppTypography.headline2.copyWith(color: AppColors.textDark),
-          displaySmall: AppTypography.headline3.copyWith(color: AppColors.textDark),
-          headlineMedium: AppTypography.headline4.copyWith(color: AppColors.textDark),
-          titleLarge: AppTypography.titleLarge.copyWith(color: AppColors.textDark),
-          titleMedium: AppTypography.titleMedium.copyWith(color: AppColors.textDark),
-          titleSmall: AppTypography.titleSmall.copyWith(color: AppColors.textDark),
-          bodyLarge: AppTypography.bodyLarge.copyWith(color: AppColors.textDark),
-          bodyMedium: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondaryDark),
-          bodySmall: AppTypography.bodySmall.copyWith(color: AppColors.textMutedDark),
-          labelLarge: AppTypography.labelLarge.copyWith(color: AppColors.textSecondaryDark),
-          labelSmall: AppTypography.labelSmall.copyWith(color: AppColors.textMutedDark),
+        textTheme: const TextTheme(
+          displayLarge: TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: AppColors.textDark, fontFamily: 'Cairo'),
+          displayMedium: TextStyle(fontSize: 36, fontWeight: FontWeight.w700, color: AppColors.textDark, fontFamily: 'Cairo'),
+          displaySmall: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: AppColors.textDark, fontFamily: 'Cairo'),
+          headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: AppColors.textDark, fontFamily: 'Cairo'),
+          titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textDark, fontFamily: 'Cairo'),
+          titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.textDark, fontFamily: 'Cairo'),
+          titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textDark, fontFamily: 'Cairo'),
+          bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: AppColors.textDark, fontFamily: 'Cairo'),
+          bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: AppColors.textSecondaryDark, fontFamily: 'Cairo'),
+          bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: AppColors.textMutedDark, fontFamily: 'Cairo'),
+          labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSecondaryDark, fontFamily: 'Cairo'),
+          labelSmall: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: AppColors.textMutedDark, fontFamily: 'Cairo'),
         ),
       );
 }

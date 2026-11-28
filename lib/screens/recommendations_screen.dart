@@ -7,7 +7,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/official_links.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../theme/typography.dart';
 import '../api/client.dart';
 import '../api/cache_manager.dart';
@@ -15,6 +17,8 @@ import '../models/types.dart';
 import '../widgets/state_view.dart';
 import '../widgets/skeleton_loader.dart';
 import '../widgets/freshness_badge.dart';
+import '../widgets/stock_logo.dart';
+import '../core/price_level_utils.dart';
 
 class RecommendationsScreen extends StatefulWidget {
   const RecommendationsScreen({super.key});
@@ -284,14 +288,14 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: context.palette.background,
         appBar: AppBar(
-          backgroundColor: AppColors.surface,
+          backgroundColor: context.palette.surface,
           elevation: 0,
-          title: const Text('توقعات الخبراء',
+          title: Text('توقعات الخبراء',
               style: TextStyle(fontWeight: FontWeight.w800)),
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
+            icon: Icon(Icons.arrow_back),
             onPressed: () => Navigator.pop(context),
           ),
         ),
@@ -324,15 +328,15 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildMarketHeader(personaColor),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
                     if (stats.isNotEmpty) ...[
                       _buildStatsRow(stats),
-                      const SizedBox(height: 16),
+                      SizedBox(height: 16),
                     ],
                     _buildStatusFilter(),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
                     ...recs.map((rec) => _buildRecommendationCard(rec)),
-                    const SizedBox(height: 100),
+                    SizedBox(height: 100),
                   ],
                 ),
               );
@@ -359,20 +363,20 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
               color: AppColors.white.withValues(alpha: 0.2),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.balance_rounded,
+            child: Icon(Icons.balance_rounded,
                 color: AppColors.white, size: 24),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('المتوازن',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
                         color: AppColors.white)),
-                const SizedBox(height: 2),
+                SizedBox(height: 2),
                 Text(_marketNames[_activeMarket] ?? _activeMarket,
                     style: TextStyle(
                         fontSize: 12,
@@ -393,7 +397,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
         if (snap.hasData && snap.data != null) {
           return FreshnessBadge.fromInfo(snap.data, compact: true);
         }
-        return const SizedBox.shrink();
+        return SizedBox.shrink();
       },
     );
   }
@@ -404,7 +408,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: stats.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        separatorBuilder: (_, __) => SizedBox(width: 12),
         itemBuilder: (context, index) {
           final stat = stats[index];
           return _buildExpertStatCard(stat);
@@ -416,7 +420,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
   Widget _buildStatusFilter() {
     return Row(
       children: [
-        const Text('الحالة: ',
+        Text('الحالة: ',
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
         _buildStatusChip('الكل', 'all'),
         _buildStatusChip('قيد الانتظار', 'pending'),
@@ -436,11 +440,11 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
         label: Text(label,
             style: TextStyle(
                 fontSize: 12,
-                color: isSelected ? AppColors.white : AppColors.textSecondary)),
+                color: isSelected ? AppColors.white : context.palette.textSecondary)),
         selectedColor: AppColors.primary,
-        backgroundColor: AppColors.surface,
+        backgroundColor: context.palette.surface,
         side: BorderSide(
-            color: isSelected ? AppColors.primary : AppColors.border),
+            color: isSelected ? AppColors.primary : context.palette.border),
         onSelected: (_) {
           setState(() => _statusFilter = value);
           _refresh();
@@ -455,31 +459,31 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: context.palette.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border)),
+          border: Border.all(color: context.palette.border)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(stat.expertName,
-              style: AppTypography.bodySmall,
+              style: AppTypography.bodySmall(context),
               maxLines: 1,
               overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Row(
             children: [
               _buildStatItem('إجمالي', stat.totalRecommendations.toString()),
-              const SizedBox(width: 16),
+              SizedBox(width: 16),
               _buildStatItem('محقق', stat.successfulRecommendations.toString()),
             ],
           ),
-          const SizedBox(height: 4),
+          SizedBox(height: 4),
           Row(
             children: [
               _buildStatItem(
                   'نسبة', '${stat.successRate.toStringAsFixed(0)}%'),
-              const SizedBox(width: 16),
+              SizedBox(width: 16),
               _buildStatItem(
                   'عائد', '${stat.avgReturn.toStringAsFixed(1)}%'),
             ],
@@ -495,10 +499,10 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
       children: [
         Text(label,
             style:
-                AppTypography.bodySmall.copyWith(color: AppColors.textMuted)),
+                AppTypography.bodySmall(context).copyWith(color: context.palette.textMuted)),
         Text(value,
             style:
-                AppTypography.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+                AppTypography.bodyMedium(context).copyWith(fontWeight: FontWeight.w700)),
       ],
     );
   }
@@ -507,7 +511,7 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     final s = _normalizeStatus(status);
     if (s == 'target_hit' || s == 'success') return AppColors.success;
     if (s == 'stopped' || s == 'sl_hit') return AppColors.danger;
-    if (s == 'expired' || s == 'closed') return AppColors.textMuted;
+    if (s == 'expired' || s == 'closed') return context.palette.textMuted;
     return AppColors.info;
   }
 
@@ -533,21 +537,41 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     }
   }
 
-  Widget _buildRecommendationCard(ExpertRecommendation rec) {
+Widget _buildRecommendationCard(ExpertRecommendation rec) {
     final actionColor = _getActionColor(rec.action);
     final actionIcon = _getActionIcon(rec.action);
+
+    // Validate stop-loss against entry price for BUY actions
+    final double? validatedStopLoss = resolveStopLossPrice(
+      rawStopLoss: rec.stopLoss,
+      referencePrice: rec.entryPrice,
+      action: rec.action,
+    );
+
+    // Validate target price against entry price for BUY actions
+    final double? validatedTargetPrice = resolveTargetPrice(
+      rawTarget: rec.targetPrice,
+      referencePrice: rec.entryPrice,
+      action: rec.action,
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: context.palette.surface,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border)),
+          border: Border.all(color: context.palette.border)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
+            StockLogoWidget(
+              ticker: rec.stockSymbol ?? '',
+              size: 38,
+              borderRadius: 9,
+            ),
+            SizedBox(width: 10),
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
@@ -555,28 +579,28 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                   borderRadius: BorderRadius.circular(8)),
               child: Icon(actionIcon, color: actionColor, size: 18),
             ),
-            const SizedBox(width: 10),
+            SizedBox(width: 10),
             Expanded(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  Text(rec.stockSymbol ?? '—',
-                      style: AppTypography.titleSmall
-                          .copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 2),
-                  Text(
-                    [
-                      if (rec.nameAr != null && rec.nameAr!.isNotEmpty)
-                        rec.nameAr
-                      else if (rec.name != null && rec.name!.isNotEmpty)
-                        rec.name,
-                      if (rec.expertName != null && rec.expertName!.isNotEmpty)
-                        rec.expertName
-                    ].join(' • '),
-                    style: AppTypography.bodySmall,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ])),
+              Text(rec.stockSymbol ?? '—',
+                  style: AppTypography.titleSmall(context)
+                      .copyWith(fontWeight: FontWeight.w800)),
+              SizedBox(height: 2),
+              Text(
+                [
+                  if (rec.nameAr != null && rec.nameAr!.isNotEmpty)
+                    rec.nameAr
+                  else if (rec.name != null && rec.name!.isNotEmpty)
+                    rec.name,
+                  if (rec.expertName != null && rec.expertName!.isNotEmpty)
+                    rec.expertName
+                ].join(' • '),
+                style: AppTypography.bodySmall(context),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ])),
             Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -587,19 +611,34 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
                         color: _statusColor(rec.status)))),
+            IconButton(
+              icon: Icon(Icons.share_rounded, size: 18),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              tooltip: 'مشاركة',
+              onPressed: () => OfficialLinks.showQuickShareModal(
+                context,
+                title: 'توصية: ${rec.stockSymbol ?? '—'}',
+                body: 'الإشارة: ${rec.action?.isNotEmpty == true ? rec.action : '—'}\n'
+                    'الدخول: ${rec.entryPrice?.toStringAsFixed(2) ?? '—'}\n'
+                    'الهدف: ${validatedTargetPrice?.toStringAsFixed(2) ?? rec.targetPrice?.toStringAsFixed(2) ?? '—'}\n'
+                    'الوقف: ${validatedStopLoss?.toStringAsFixed(2) ?? rec.stopLoss?.toStringAsFixed(2) ?? '—'}',
+              ),
+            ),
           ]),
-          const Divider(height: 16),
+          Divider(height: 16),
           Row(children: [
             Expanded(child: _buildPriceItem('الدخول', rec.entryPrice)),
-            Expanded(child: _buildPriceItem('الهدف', rec.targetPrice)),
-            Expanded(child: _buildPriceItem('وقف الخسارة', rec.stopLoss)),
+            Expanded(child: _buildPriceItem('الهدف', validatedTargetPrice ?? rec.targetPrice)),
+            Expanded(child: _buildPriceItem('وقف الخسارة', validatedStopLoss ?? rec.stopLoss, isStopLoss: true)),
             if (rec.profitLossPercent != null)
               Expanded(
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    const Text('النتيجة', style: AppTypography.bodySmall),
-                    const SizedBox(height: 2),
+                    Text('النتيجة', style: AppTypography.bodySmall(context)),
+                    SizedBox(height: 2),
                     Text(
                         '${rec.profitLossPercent! >= 0 ? '+' : ''}${rec.profitLossPercent!.toStringAsFixed(1)}%',
                         style: TextStyle(
@@ -611,21 +650,21 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
                   ])),
           ]),
           if (rec.notes != null && rec.notes!.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                    color: AppColors.surfaceMuted,
+                    color: context.palette.surfaceMuted,
                     borderRadius: BorderRadius.circular(8)),
-                child: Text(rec.notes!, style: AppTypography.bodySmall)),
+                child: Text(rec.notes!, style: AppTypography.bodySmall(context))),
           ],
           if (rec.recommendationDate != null) ...[
-            const SizedBox(height: 6),
+            SizedBox(height: 6),
             Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              const Icon(Icons.calendar_today,
-                  size: 12, color: AppColors.textMuted),
-              const SizedBox(width: 4),
-              Text(rec.recommendationDate!, style: AppTypography.bodySmall)
+              Icon(Icons.calendar_today,
+                  size: 12, color: context.palette.textMuted),
+              SizedBox(width: 4),
+              Text(rec.recommendationDate!, style: AppTypography.bodySmall(context))
             ]),
           ],
         ],
@@ -633,11 +672,13 @@ class _RecommendationsScreenState extends State<RecommendationsScreen> {
     );
   }
 
-  Widget _buildPriceItem(String label, double? value) {
+  Widget _buildPriceItem(String label, double? value, {bool isStopLoss = false}) {
+    final displayValue = value?.toStringAsFixed(2) ?? '-';
+    final Color valueColor = isStopLoss ? AppColors.danger : context.palette.text;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: AppTypography.bodySmall),
-      const SizedBox(height: 2),
-      Text(value?.toStringAsFixed(2) ?? '-', style: AppTypography.titleSmall)
+      Text(label, style: AppTypography.bodySmall(context)),
+      SizedBox(height: 2),
+      Text(displayValue, style: AppTypography.titleSmall(context).copyWith(color: valueColor))
     ]);
   }
 

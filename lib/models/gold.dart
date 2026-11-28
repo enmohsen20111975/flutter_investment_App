@@ -160,25 +160,6 @@ class GoldHistoryPoint {
   }
 }
 
-// Gold History Response
-class GoldHistoryResponse {
-  final bool success;
-  final String karat;
-  final int? days;
-  final int? count;
-  final List<GoldHistoryPoint> data;
-  
-  GoldHistoryResponse({required this.success, required this.karat, this.days, this.count, required this.data});
-  
-  factory GoldHistoryResponse.fromJson(Map<String, dynamic> json) => GoldHistoryResponse(
-        success: parseBool(json['success']) ?? true,
-        karat: json['karat']?.toString() ?? '',
-        days: parseInt(json['days']),
-        count: parseInt(json['count']),
-        data: (json['data'] as List?)?.map((e) => GoldHistoryPoint.fromJson(e)).toList() ?? [],
-      );
-}
-
 // Currency
 class Currency {
   final String code;
@@ -199,28 +180,6 @@ class Currency {
         change: parseDouble(json['change']),
         isMajor: parseBool(json['is_major']),
         lastUpdated: json['last_updated'],
-      );
-}
-
-class CurrencyResponse {
-  final bool success;
-  final String? source;
-  final String? fetchedAt;
-  final String? lastUpdated;
-  final bool? isLive;
-  final double? centralBankRate;
-  final List<Currency>? currencies;
-  
-  CurrencyResponse({required this.success, this.source, this.fetchedAt, this.lastUpdated, this.isLive, this.centralBankRate, this.currencies});
-  
-  factory CurrencyResponse.fromJson(Map<String, dynamic> json) => CurrencyResponse(
-        success: json['success'] ?? false,
-        source: json['source'],
-        fetchedAt: json['fetched_at'],
-        lastUpdated: json['last_updated'],
-        isLive: parseBool(json['is_live']),
-        centralBankRate: parseDouble(json['central_bank_rate']),
-        currencies: (json['currencies'] as List?)?.map((e) => Currency.fromJson(e)).toList(),
       );
 }
 

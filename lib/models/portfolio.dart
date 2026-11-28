@@ -4,6 +4,21 @@
 
 import 'json_helpers.dart';
 
+/// Removes duplicate [PortfolioPosition] entries that share the same non-empty
+/// `id`, preserving the first occurrence and original ordering.
+List<PortfolioPosition> dedupePositionsById(
+    List<PortfolioPosition> positions) {
+  final seen = <String>{};
+  final result = <PortfolioPosition>[];
+  for (final p in positions) {
+    if (p.id.isNotEmpty) {
+      if (!seen.add(p.id)) continue;
+    }
+    result.add(p);
+  }
+  return result;
+}
+
 class PortfolioPosition {
   final String id;
   final String? type; // stock, gold, certificate, fund
@@ -57,6 +72,9 @@ class PortfolioPosition {
   double get avgPrice => avgCost;
   int get quantity => shares;
   bool get hasValidPrice => currentPrice != null && currentPrice! > 0;
+
+  /// Weighted cost basis per share derived from [costBasis] and [shares].
+  double get effectiveAvgCost => shares > 0 ? costBasis / shares : avgCost;
 
   factory PortfolioPosition.fromJson(Map<String, dynamic> json) {
     final ticker =
@@ -113,6 +131,139 @@ class PortfolioPosition {
       stopLoss: parseDouble(json['stop_loss']),
     );
   }
+}
+
+/// Aggregates multiple purchase lots of the same stock symbol into a single
+/// logical position while preserving the individual [lots] so users can still
+/// inspect or delete each entry.
+class AggregatedPortfolioPosition {
+  final String stockSymbol;
+  final String? stockName;
+  final String? sector;
+  final int totalShares;
+  final double totalCost;
+  final double weightedAvgCost;
+  final double? currentPrice;
+  final String priceStatus;
+  final double? marketValue;
+  final double? unrealizedPnl;
+  final double? unrealizedPnlPercent;
+  final double? stopLoss;
+  final double? targetPrice;
+  final List<PortfolioPosition> lots;
+
+  AggregatedPortfolioPosition({
+    required this.stockSymbol,
+    this.stockName,
+    this.sector,
+    required this.totalShares,
+    required this.totalCost,
+    required this.weightedAvgCost,
+    this.currentPrice,
+    this.priceStatus = 'unavailable',
+    this.marketValue,
+    this.unrealizedPnl,
+    this.unrealizedPnlPercent,
+    this.stopLoss,
+    this.targetPrice,
+    required this.lots,
+  });
+
+  int get lotCount => lots.length;
+  bool get hasValidPrice => currentPrice != null && currentPrice! > 0;
+}
+
+/// Groups [positions] by `stockSymbol.toUpperCase()` and computes weighted
+/// averages across all lots of the same symbol.
+List<AggregatedPortfolioPosition> aggregateBySymbol(
+    List<PortfolioPosition> positions) {
+  final Map<String, List<PortfolioPosition>> grouped = {};
+  for (final p in positions) {
+    final key = p.stockSymbol.toUpperCase();
+    grouped.putIfAbsent(key, () => []).add(p);
+  }
+
+  final result = <AggregatedPortfolioPosition>[];
+  for (final entry in grouped.entries) {
+    final lots = entry.value;
+    final totalShares =
+        lots.fold<int>(0, (sum, p) => sum + (p.shares > 0 ? p.shares : 0));
+    final totalCost = lots.fold<double>(
+        0, (sum, p) => sum + (p.costBasis > 0 ? p.costBasis : 0));
+    final weightedAvgCost = totalShares > 0 ? totalCost / totalShares : 0.0;
+
+    // Derive a representative current price (prefer real, then stale).
+    double? currentPrice;
+    String priceStatus = 'unavailable';
+    for (final p in lots) {
+      if (p.currentPrice != null && p.currentPrice! > 0) {
+        if (p.priceStatus == 'real') {
+          currentPrice = p.currentPrice;
+          priceStatus = 'real';
+          break;
+        }
+        if (currentPrice == null) {
+          currentPrice = p.currentPrice;
+          priceStatus = p.priceStatus;
+        }
+      }
+    }
+
+    final knownMarketValue = lots.fold<double?>(
+      null,
+      (prev, p) =>
+          (p.marketValue != null) ? (prev ?? 0) + p.marketValue! : prev,
+    );
+    final marketValue = (currentPrice != null && totalShares > 0)
+        ? (knownMarketValue ?? totalShares * currentPrice)
+        : knownMarketValue;
+
+    double? unrealizedPnl;
+    double? unrealizedPnlPercent;
+    if (currentPrice != null) {
+      unrealizedPnl = (marketValue ?? 0) - totalCost;
+      unrealizedPnlPercent =
+          totalCost > 0 ? (unrealizedPnl / totalCost) * 100 : null;
+    }
+
+    final first = lots.first;
+    final named = lots.firstWhere((p) => (p.stockName ?? '').isNotEmpty,
+        orElse: () => first);
+    final withSector = lots.firstWhere((p) => (p.sector ?? '').isNotEmpty,
+        orElse: () => first);
+    // Representative stop-loss / target: prefer a lot with a positive value.
+    double? stopLoss;
+    for (final p in lots) {
+      if (p.stopLoss != null && p.stopLoss! > 0) {
+        stopLoss = p.stopLoss;
+        break;
+      }
+    }
+    double? targetPrice;
+    for (final p in lots) {
+      if (p.targetPrice != null && p.targetPrice! > 0) {
+        targetPrice = p.targetPrice;
+        break;
+      }
+    }
+    result.add(AggregatedPortfolioPosition(
+      stockSymbol: first.stockSymbol,
+      stockName: named.stockName,
+      sector: withSector.sector,
+      totalShares: totalShares,
+      totalCost: totalCost,
+      weightedAvgCost: weightedAvgCost,
+      currentPrice: currentPrice,
+      priceStatus: priceStatus,
+      marketValue: marketValue,
+      unrealizedPnl: unrealizedPnl,
+      unrealizedPnlPercent: unrealizedPnlPercent,
+      stopLoss: stopLoss,
+      targetPrice: targetPrice,
+      lots: lots,
+    ));
+  }
+  return result;
 }
 
 class PortfolioSummary {
@@ -227,6 +378,10 @@ class PortfolioResponse {
     if (positionsList.isEmpty && allItemsList.isNotEmpty) {
       positionsList = allItemsList.where((p) => p.type == 'stock' || p.type == null).toList();
     }
+
+    // Deduplicate by id so identical records can never appear twice.
+    positionsList = dedupePositionsById(positionsList);
+    allItemsList = dedupePositionsById(allItemsList);
 
     // Parse by_type if available
     Map<String, List<PortfolioPosition>>? byType;

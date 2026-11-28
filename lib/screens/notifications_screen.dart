@@ -34,6 +34,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _refresh() async {
+    if (!mounted) return;
     setState(() {
       _notificationsFuture = _fetchNotifications();
     });
@@ -41,6 +42,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _markAsRead(String id) async {
     await api.markNotificationRead(id);
+    if (!mounted) return;
     _refresh();
   }
 

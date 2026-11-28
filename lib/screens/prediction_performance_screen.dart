@@ -347,7 +347,7 @@ class _PredictionPerformanceScreenState
               const Icon(Icons.pie_chart_outline_rounded,
                   size: 16, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text('توزيع النتائج', style: AppTypography.titleSmall),
+              Text('توزيع النتائج', style: AppTypography.titleSmall(context)),
               const Spacer(),
               Container(
                 padding:

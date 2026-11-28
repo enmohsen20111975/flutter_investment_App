@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../api/cache_manager.dart';
 import '../api/local_database.dart';
@@ -14,9 +15,12 @@ import '../models/types.dart';
 import '../models/radar_models.dart';
 import '../widgets/tradingview_chart.dart';
 import '../widgets/tradingview_advanced_chart.dart';
+import '../widgets/stock_logo.dart';
 import '../widgets/upgrade_modal.dart';
 import '../services/subscription_service.dart';
 import '../core/official_links.dart';
+import '../core/price_level_utils.dart';
+import '../core/news_utils.dart';
 
 class StockHistoryScreen extends StatefulWidget {
   final String ticker;
@@ -323,11 +327,30 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
 
     final targetPrice = (_recommendation?['target_price'] as num?)?.toDouble() ??
         (_comprehensive?['hunter']?['target'] as num?)?.toDouble() ??
-        (_flow?['target'] != null ? priceVal * (1 + ((_flow!['target'] as num).toDouble() / 100)) : null);
+        (_flow?['target'] != null
+            ? priceVal * (1 + ((_flow!['target'] as num).toDouble() / 100))
+            : null);
 
-    final stopLoss = (_recommendation?['stop_loss'] as num?)?.toDouble() ??
-        (_comprehensive?['hunter']?['stop_loss'] as num?)?.toDouble() ??
-        (_flow?['stop_loss'] != null ? priceVal * (1 + ((_flow!['stop_loss'] as num).toDouble() / 100)) : null);
+    // Absolute stop-loss sources (already price values)
+    final rawAbsoluteStopLoss =
+        _recommendation?['stop_loss'] ?? _comprehensive?['hunter']?['stop_loss'];
+    // _flow['stop_loss'] is a percentage distance (e.g. 5 => 5% below entry)
+    final rawFlowStopLossPct = _flow?['stop_loss'];
+
+    final double? stopLoss = rawAbsoluteStopLoss != null
+        ? resolveStopLossPrice(
+            rawStopLoss: rawAbsoluteStopLoss,
+            referencePrice: priceVal > 0 ? priceVal : null,
+            action: rec?.toString(),
+          )
+        : (rawFlowStopLossPct != null && priceVal > 0
+            ? resolveStopLossPrice(
+                rawStopLoss: rawFlowStopLossPct,
+                referencePrice: priceVal,
+                action: rec?.toString(),
+                isPercent: true,
+              )
+            : null);
 
     final fairValue = (_stockQuote?['fair_value'] as num?)?.toDouble();
 
@@ -442,47 +465,69 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                     : '$volVal'))
             : '-';
 
+        final iconUrl = (_stockQuote?['icon_url'] ??
+                _stockQuote?['logo_url'] ??
+                _stockQuote?['icon'])
+            ?.toString();
+        final headerSector =
+            (_stockQuote?['sector'] ?? _comprehensive?['basic']?['sector'])
+                ?.toString();
+
         return Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: context.palette.background,
           appBar: AppBar(
-            backgroundColor: AppColors.surface,
+            backgroundColor: context.palette.surface,
             elevation: 0,
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back_ios, color: AppColors.text),
+              icon: Icon(Icons.arrow_back_ios, color: context.palette.text),
               onPressed: () => Navigator.pop(context),
             ),
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            title: Row(
               children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: AppColors.text,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold),
+                StockLogoWidget(
+                  ticker: widget.ticker,
+                  iconUrl: iconUrl,
+                  sector: headerSector,
+                  size: 34,
+                  borderRadius: 8,
                 ),
-                Text(
-                  widget.ticker,
-                  style: const TextStyle(
-                      color: AppColors.warning,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: context.palette.text,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        widget.ticker,
+                        style: TextStyle(
+                            color: AppColors.warning,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
             actions: [
               // زر المشاركة الدعائي مع الروابط الرسمية
               IconButton(
-                icon: const Icon(Icons.share_rounded, color: AppColors.primaryLight),
+                icon: Icon(Icons.share_rounded, color: AppColors.primaryLight),
                 tooltip: 'مشاركة التحليل والروابط الرسمية',
                 onPressed: _openShareModal,
               ),
               IconButton(
                 icon: Icon(
                   _isInWatchlist ? Icons.star : Icons.star_border,
-                  color: _isInWatchlist ? AppColors.warning : AppColors.textSecondary,
+                  color: _isInWatchlist ? AppColors.warning : context.palette.textSecondary,
                 ),
                 onPressed: _toggleWatchlist,
               ),
@@ -490,7 +535,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
           ),
           body: () {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
+              return Center(
                   child: CircularProgressIndicator(color: AppColors.primaryLight));
             }
 
@@ -499,17 +544,17 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline, size: 48, color: AppColors.danger),
-                    const SizedBox(height: 12),
-                    const Text('حدث خطأ في تحميل تفاصيل السهم',
-                        style: TextStyle(color: AppColors.textSecondary)),
-                    const SizedBox(height: 12),
+                    Icon(Icons.error_outline, size: 48, color: AppColors.danger),
+                    SizedBox(height: 12),
+                    Text('حدث خطأ في تحميل تفاصيل السهم',
+                        style: TextStyle(color: context.palette.textSecondary)),
+                    SizedBox(height: 12),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white),
+                          foregroundColor: context.palette.text),
                       onPressed: _refreshDetails,
-                      child: const Text('إعادة المحاولة'),
+                      child: Text('إعادة المحاولة'),
                     ),
                   ],
                 ),
@@ -537,7 +582,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         decoration: BoxDecoration(
-                          color: AppColors.surface,
+                          color: context.palette.surface,
                           border: Border(
                               bottom: BorderSide(color: AppColors.cardBorder.withValues(alpha: 0.5))),
                         ),
@@ -549,13 +594,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                               children: [
                                 Text(
                                   '$price ج.م',
-                                  style: const TextStyle(
-                                    color: AppColors.text,
+                                  style: TextStyle(
+                                    color: context.palette.text,
                                     fontSize: 24,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
+                                SizedBox(height: 4),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 4),
@@ -588,9 +633,9 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                             Row(
                               children: [
                                 _buildQuickMetric('الأعلى', highText),
-                                const SizedBox(width: 12),
+                                SizedBox(width: 12),
                                 _buildQuickMetric('الأدنى', lowText),
-                                const SizedBox(width: 12),
+                                SizedBox(width: 12),
                                 _buildQuickMetric('الحجم', volText),
                               ],
                             ),
@@ -609,10 +654,10 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                                 decoration: BoxDecoration(
-                                  color: _useAdvancedTradingView ? AppColors.primary : AppColors.surface,
+                                  color: _useAdvancedTradingView ? AppColors.primary : context.palette.surface,
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
-                                    color: _useAdvancedTradingView ? AppColors.primary : AppColors.border,
+                                    color: _useAdvancedTradingView ? AppColors.primary : context.palette.border,
                                   ),
                                 ),
                                 child: Text(
@@ -620,22 +665,22 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
-                                    color: _useAdvancedTradingView ? Colors.white : AppColors.textSecondary,
+                                    color: _useAdvancedTradingView ? context.palette.text : context.palette.textSecondary,
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            SizedBox(width: 8),
                             InkWell(
                               onTap: () => setState(() => _useAdvancedTradingView = false),
                               borderRadius: BorderRadius.circular(20),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                                 decoration: BoxDecoration(
-                                  color: !_useAdvancedTradingView ? AppColors.primary : AppColors.surface,
+                                  color: !_useAdvancedTradingView ? AppColors.primary : context.palette.surface,
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
-                                    color: !_useAdvancedTradingView ? AppColors.primary : AppColors.border,
+                                    color: !_useAdvancedTradingView ? AppColors.primary : context.palette.border,
                                   ),
                                 ),
                                 child: Text(
@@ -643,7 +688,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.bold,
-                                    color: !_useAdvancedTradingView ? Colors.white : AppColors.textSecondary,
+                                    color: !_useAdvancedTradingView ? context.palette.text : context.palette.textSecondary,
                                   ),
                                 ),
                               ),
@@ -657,7 +702,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                           child: TradingViewAdvancedChart(
                             ticker: widget.ticker,
                             height: 380,
-                            darkTheme: true,
+                            darkTheme: context.isDark,
                             showHeader: false,
                             showTimeframes: true,
                             allowFullscreen: true,
@@ -667,7 +712,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                         SizedBox(
                           height: 260,
                           child: TradingViewChartWithControls(
-                            darkTheme: true,
+                            darkTheme: context.isDark,
                             candleData: _candles.isNotEmpty ? _candles : null,
                             volumeData: _volumes.isNotEmpty ? _volumes : null,
                             onReloadData: (interval) async {
@@ -720,10 +765,10 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                       indicatorColor: AppColors.primaryLight,
                       indicatorWeight: 3,
                       labelColor: AppColors.primaryLight,
-                      unselectedLabelColor: AppColors.textMuted,
+                      unselectedLabelColor: context.palette.textMuted,
                       isScrollable: true,
                       tabAlignment: TabAlignment.start,
-                      labelStyle: const TextStyle(
+                      labelStyle: TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 13),
                       tabs: const [
                         Tab(text: 'نظرة عامة والـ AI'),
@@ -769,7 +814,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
     final hs = _profile?['health_score'];
 
     return Container(
-      color: AppColors.surface,
+      color: context.palette.surface,
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Wrap(
         spacing: 8,
@@ -781,9 +826,9 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
           if (isEgx70)
             _buildBadge('EGX 70', AppColors.warning.withValues(alpha: 0.15), AppColors.warning),
           if (isEgx100)
-            _buildBadge('EGX 100', Colors.white12, AppColors.textSecondary),
+            _buildBadge('EGX 100', Colors.white12, context.palette.textSecondary),
           if (sector != null && sector.toString().isNotEmpty)
-            _buildBadge(sector.toString(), AppColors.card, AppColors.textSecondary),
+            _buildBadge(sector.toString(), AppColors.card, context.palette.textSecondary),
           if (compliance == 'halal')
             _buildBadge('متوافق شرعاً', AppColors.success.withValues(alpha: 0.15), AppColors.success,
                 icon: Icons.verified_user_outlined),
@@ -812,7 +857,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         children: [
           if (icon != null) ...[
             Icon(icon, size: 12, color: textColor),
-            const SizedBox(width: 4),
+            SizedBox(width: 4),
           ],
           Text(
             label,
@@ -838,7 +883,24 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
     final sectorFlow = flow['sector_flow'] ?? 0;
     final stockFlow = flow['stock_flow'] ?? 0;
     final target = flow['target'];
-    final stopLoss = flow['stop_loss'];
+    final stopLossPct = flow['stop_loss'];
+
+    // Get current price for stop-loss price calculation
+    final num? currentPriceNum = (_stockQuote?['current_price'] ??
+        _stockQuote?['last_price'] ??
+        _stockQuote?['price'] ??
+        _comprehensive?['price']?['current_price'] ??
+        (_candles.isNotEmpty ? _candles.last['close'] : null)) as num?;
+    final double? currentPrice = currentPriceNum?.toDouble();
+
+    final double? stopLossPrice = (stopLossPct != null && currentPrice != null && currentPrice > 0)
+        ? resolveStopLossPrice(
+            rawStopLoss: stopLossPct,
+            referencePrice: currentPrice,
+            action: action,
+            isPercent: true,
+          )
+        : null;
 
     final Color statusColor = score >= 75
         ? AppColors.success
@@ -869,8 +931,8 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             ),
             child: Column(
               children: [
-                const Text('نقاط التدفق',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 10)),
+                Text('نقاط التدفق',
+                    style: TextStyle(color: context.palette.textMuted, fontSize: 10)),
                 Text(
                   '$score',
                   style: TextStyle(
@@ -882,7 +944,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               ],
             ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -901,18 +963,20 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                     if (target != null)
                       Text(
                         'هدف: +$target%',
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: AppColors.success,
                             fontSize: 11,
                             fontWeight: FontWeight.bold),
                       ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                SizedBox(height: 4),
                 Text(
                   'سيولة عامة: $macro | قطاع: $sectorFlow | سهم: $stockFlow' +
-                      (stopLoss != null ? ' | وقف: $stopLoss%' : ''),
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+                      (stopLossPrice != null
+                          ? ' | وقف: ${stopLossPrice.toStringAsFixed(2)} ج.م'
+                          : (stopLossPct != null ? ' | وقف: $stopLossPct%' : '')),
+                  style: TextStyle(color: context.palette.textMuted, fontSize: 11),
                 ),
               ],
             ),
@@ -941,13 +1005,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       ),
       child: Row(
         children: [
-          const Icon(Icons.bolt, color: AppColors.warning, size: 20),
-          const SizedBox(width: 8),
+          Icon(Icons.bolt, color: AppColors.warning, size: 20),
+          SizedBox(width: 8),
           Expanded(
             child: Text(
               'رادار الانفجار ($score/100) — $label : $pattern' +
                   (volRatio != null ? ' (حجم ${volRatio}x)' : ''),
-              style: const TextStyle(
+              style: TextStyle(
                 color: AppColors.warning,
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
@@ -964,11 +1028,11 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Text(label,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-        const SizedBox(height: 2),
+            style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+        SizedBox(height: 2),
         Text(value,
-            style: const TextStyle(
-                color: AppColors.text,
+            style: TextStyle(
+                color: context.palette.text,
                 fontWeight: FontWeight.bold,
                 fontSize: 13)),
       ],
@@ -993,7 +1057,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
                 begin: Alignment.centerRight,
                 end: Alignment.centerLeft,
@@ -1007,15 +1071,15 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 )
               ],
             ),
-            child: const Row(
+            child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.share_rounded, color: Colors.white, size: 20),
+                Icon(Icons.share_rounded, color: context.palette.text, size: 20),
                 SizedBox(width: 8),
                 Text(
                   'مشاركة تقرير السهم وروابط المنصة الرسمية',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: context.palette.text,
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
                   ),
@@ -1024,22 +1088,22 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // تقييم المايسترو الشامل ومراحل التحليل (Maestro Orchestrator)
         _buildMaestroOrchestratorSection(maestro),
 
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // مستويات التداول المستهدفة
         _buildTradingLevelsCard(hunter),
 
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // تدفقات المستثمرين والمؤسسات (Board of Analysts)
         if (board.isNotEmpty) _buildInvestorFlowCard(board),
 
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // التقرير الذكي والملخص الاستراتيجي (AI Executive Report)
         _buildAiSummarySection(prof),
@@ -1081,13 +1145,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         children: [
           Row(
             children: [
-              const Icon(Icons.psychology_rounded, color: AppColors.primaryLight, size: 20),
-              const SizedBox(width: 8),
-              const Expanded(
+              Icon(Icons.psychology_rounded, color: AppColors.primaryLight, size: 20),
+              SizedBox(width: 8),
+              Expanded(
                 child: Text(
                   'تقييم المايسترو الشامل (Maestro Engine)',
                   style: TextStyle(
-                      color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14),
+                      color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14),
                 ),
               ),
               Container(
@@ -1108,7 +1172,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
 
           // Score and Confidence
           Row(
@@ -1116,7 +1180,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceMuted,
+                  color: context.palette.surfaceMuted,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
                 ),
@@ -1132,12 +1196,12 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                             : (score >= 50 ? AppColors.warning : AppColors.danger),
                       ),
                     ),
-                    const Text('درجة التقييم',
-                        style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                    Text('درجة التقييم',
+                        style: TextStyle(fontSize: 10, color: context.palette.textMuted)),
                   ],
                 ),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1145,30 +1209,30 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('نسبة الثقة في التحليل',
-                            style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                        Text('نسبة الثقة في التحليل',
+                            style: TextStyle(fontSize: 11, color: context.palette.textSecondary)),
                         Text('${confidence.toInt()}%',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
-                                color: AppColors.text)),
+                                color: context.palette.text)),
                       ],
                     ),
-                    const SizedBox(height: 6),
+                    SizedBox(height: 6),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
                         value: (confidence / 100).clamp(0.0, 1.0),
-                        backgroundColor: AppColors.surfaceMuted,
+                        backgroundColor: context.palette.surfaceMuted,
                         color: AppColors.primaryLight,
                         minHeight: 6,
                       ),
                     ),
                     if (riskReward != null && riskReward > 0) ...[
-                      const SizedBox(height: 6),
+                      SizedBox(height: 6),
                       Text(
                         'معدل العائد إلى المخاطرة (R/R): ${riskReward.toStringAsFixed(2)}:1',
-                        style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                        style: TextStyle(fontSize: 11, color: context.palette.textMuted),
                       ),
                     ],
                   ],
@@ -1179,22 +1243,22 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
 
           // Analysis Phases if present
           if (phases != null && phases.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Divider(color: AppColors.cardBorder, height: 1),
-            const SizedBox(height: 8),
-            const Text(
+            SizedBox(height: 12),
+            Divider(color: AppColors.cardBorder, height: 1),
+            SizedBox(height: 8),
+            Text(
               'مراحل التحليل الأربعة (Analysis Phases):',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.textMuted),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: context.palette.textMuted),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Row(
               children: [
                 _buildPhaseChip('النظام', phases['regime']),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 _buildPhaseChip('الإطار الزمني', phases['timeframe']),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 _buildPhaseChip('السيولة', phases['volume']),
-                const SizedBox(width: 6),
+                SizedBox(width: 6),
                 _buildPhaseChip('الأخبار', phases['news']),
               ],
             ),
@@ -1202,33 +1266,33 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
 
           // Strategy text
           if (strategy != null && strategy.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            SizedBox(height: 10),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: AppColors.surfaceMuted,
+                color: context.palette.surfaceMuted,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 'استراتيجية الدخول: $strategy',
-                style: const TextStyle(fontSize: 11, color: AppColors.textSecondary, height: 1.3),
+                style: TextStyle(fontSize: 11, color: context.palette.textSecondary, height: 1.3),
               ),
             ),
           ],
 
           // Warnings
           if (warnings.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             ...warnings.map((w) => Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Row(
                     children: [
-                      const Icon(Icons.warning_amber_rounded, size: 13, color: AppColors.warning),
-                      const SizedBox(width: 4),
+                      Icon(Icons.warning_amber_rounded, size: 13, color: AppColors.warning),
+                      SizedBox(width: 4),
                       Expanded(
                         child: Text(w,
-                            style: const TextStyle(fontSize: 11, color: AppColors.warning)),
+                            style: TextStyle(fontSize: 11, color: AppColors.warning)),
                       ),
                     ],
                   ),
@@ -1266,8 +1330,8 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             Text(title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 9, color: AppColors.textMuted)),
-            const SizedBox(height: 2),
+                style: TextStyle(fontSize: 9, color: context.palette.textMuted)),
+            SizedBox(height: 2),
             Text(
               '${score.toInt()}',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color),
@@ -1277,7 +1341,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 status,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 8, color: AppColors.textSecondary),
+                style: TextStyle(fontSize: 8, color: context.palette.textSecondary),
               ),
           ],
         ),
@@ -1286,12 +1350,50 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
   }
 
   Widget _buildTradingLevelsCard(Map hunter) {
+    // Get reference price for validation
+    final num? currentPriceNum = (_stockQuote?['current_price'] ??
+        _stockQuote?['last_price'] ??
+        _stockQuote?['price'] ??
+        _comprehensive?['price']?['current_price'] ??
+        (_candles.isNotEmpty ? _candles.last['close'] : null)) as num?;
+    final double? currentPrice = currentPriceNum?.toDouble();
+
+    // Get action for BUY/SELL validation
+    final String? action = _recommendation?['action'] ??
+        _recommendation?['recommendation'] ??
+        _comprehensive?['maestro']?['action'] ??
+        _comprehensive?['professional']?['signal'];
+
+    // Collect all possible stop-loss sources
+    final stopLossRaw = _recommendation?['stop_loss'] ??
+        _recommendation?['stop_loss_price'] ??
+        _comprehensive?['hunter']?['stop_loss'] ??
+        _comprehensive?['hunter']?['stop_loss_price'] ??
+        _comprehensive?['maestro']?['stop_loss'] ??
+        _comprehensive?['maestro']?['maestroAnalysis']?['stopLoss'] ??
+        _comprehensive?['tradePlan']?['stop_loss'] ??
+        _comprehensive?['trade_plan']?['stop_loss'];
+
+    // Collect all possible target sources
+    final targetRaw = _recommendation?['target_price'] ??
+        _comprehensive?['hunter']?['target'] ??
+        _comprehensive?['maestro']?['target'] ??
+        _comprehensive?['maestro']?['maestroAnalysis']?['targetPrice'] ??
+        _comprehensive?['tradePlan']?['target_1'] ??
+        _comprehensive?['trade_plan']?['target_1'];
+
     final entry = (hunter['entry'] as num?)?.toDouble() ??
         (_comprehensive?['technical']?['support'] as num?)?.toDouble();
-    final target = (hunter['target'] as num?)?.toDouble() ??
-        (_recommendation?['target_price'] as num?)?.toDouble();
-    final stopLoss = (hunter['stop_loss'] as num?)?.toDouble() ??
-        (_recommendation?['stop_loss'] as num?)?.toDouble();
+    final stopLoss = resolveStopLossPrice(
+      rawStopLoss: stopLossRaw,
+      referencePrice: currentPrice,
+      action: action,
+    );
+    final targetPrice = resolveTargetPrice(
+      rawTarget: targetRaw,
+      referencePrice: currentPrice,
+      action: action,
+    );
     final fairValue = (_stockQuote?['fair_value'] as num?)?.toDouble();
     // Fix 3: Paywall Gate 1 — backend nullifies fair_value + sets
     // fair_value_locked=true for free users (route.ts:1 fair_value_locked).
@@ -1308,14 +1410,14 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.crisis_alert_rounded, color: AppColors.primaryLight, size: 18),
               SizedBox(width: 8),
               Text(
                 'أسعار ومستويات التداول المقترحة',
                 style: TextStyle(
-                    color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14),
+                    color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ],
           ),
@@ -1326,9 +1428,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               _buildLevelItem('سعر الدخول/الدعم',
                   entry != null ? '${entry.toStringAsFixed(2)} ج.م' : '-', AppColors.primaryLight),
               _buildLevelItem('السعر المستهدف',
-                  target != null ? '${target.toStringAsFixed(2)} ج.م' : '-', AppColors.success),
+                  targetPrice != null
+                      ? formatTargetPrice(targetPrice: targetPrice, referencePrice: currentPrice) ?? '${targetPrice.toStringAsFixed(2)} ج.م'
+                      : '-', AppColors.success),
               _buildLevelItem('وقف الخسارة',
-                  stopLoss != null ? '${stopLoss.toStringAsFixed(2)} ج.م' : '-', AppColors.danger),
+                  stopLoss != null
+                      ? formatStopLoss(stopLoss: stopLoss, referencePrice: currentPrice) ?? '${stopLoss.toStringAsFixed(2)} ج.م'
+                      : '-', AppColors.danger),
               if (fairValue != null)
                 _buildLevelItem('القيمة العادلة', '${fairValue.toStringAsFixed(2)} ج.م', AppColors.warning)
               else if (fairValueLocked)
@@ -1343,8 +1449,8 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
   Widget _buildLevelItem(String label, String val, Color color) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 10)),
-        const SizedBox(height: 4),
+        Text(label, style: TextStyle(color: context.palette.textMuted, fontSize: 10)),
+        SizedBox(height: 4),
         Text(val,
             style: TextStyle(
                 color: color, fontWeight: FontWeight.bold, fontSize: 13)),
@@ -1365,13 +1471,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       ),
       child: Column(
         children: [
-          Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 10)),
-          const SizedBox(height: 4),
+          Text(label, style: TextStyle(color: context.palette.textMuted, fontSize: 10)),
+          SizedBox(height: 4),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.lock_outline, color: color, size: 13),
-              const SizedBox(width: 3),
+              SizedBox(width: 3),
               Text('للبلاس+',
                   style: TextStyle(
                       color: color, fontWeight: FontWeight.bold, fontSize: 12)),
@@ -1399,36 +1505,36 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.pie_chart_outline, color: AppColors.primaryLight, size: 18),
               SizedBox(width: 8),
               Text(
                 'تدفقات المستثمرين والمؤسسات (Board of Analysts)',
                 style: TextStyle(
-                    color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14),
+                    color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           if (instFlow != null || retailFlow != null)
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('المؤسسات: ${instFlow ?? '-'}%',
-                    style: const TextStyle(color: AppColors.primaryLight, fontSize: 12)),
+                    style: TextStyle(color: AppColors.primaryLight, fontSize: 12)),
                 Text('الأفراد: ${retailFlow ?? '-'}%',
-                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                    style: TextStyle(color: context.palette.textSecondary, fontSize: 12)),
               ],
             ),
           if (egFlow != null || arabFlow != null || foreignFlow != null) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('مصر: $egFlow', style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                Text('عرب: $arabFlow', style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-                Text('أجانب: $foreignFlow', style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                Text('مصر: $egFlow', style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+                Text('عرب: $arabFlow', style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+                Text('أجانب: $foreignFlow', style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
               ],
             ),
           ],
@@ -1452,56 +1558,56 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(Icons.psychology_rounded, color: AppColors.primaryLight, size: 20),
               SizedBox(width: 8),
               Text(
                 'التقرير والملخص الذكي (AI Analysis)',
                 style: TextStyle(
-                    color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14),
+                    color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ],
           ),
           if (summary != null) ...[
-            const SizedBox(height: 10),
+            SizedBox(height: 10),
             Text(
               summary.toString(),
-              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, height: 1.5),
+              style: TextStyle(color: context.palette.textSecondary, fontSize: 12, height: 1.5),
             ),
           ],
           if (strengths.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text('نقاط القوة:',
+            SizedBox(height: 12),
+            Text('نقاط القوة:',
                 style: TextStyle(color: AppColors.success, fontWeight: FontWeight.bold, fontSize: 12)),
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             ...strengths.map((s) => Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Row(
                     children: [
-                      const Icon(Icons.check, size: 14, color: AppColors.success),
-                      const SizedBox(width: 6),
+                      Icon(Icons.check, size: 14, color: AppColors.success),
+                      SizedBox(width: 6),
                       Expanded(
                           child: Text(s.toString(),
-                              style: const TextStyle(color: AppColors.text, fontSize: 11))),
+                              style: TextStyle(color: context.palette.text, fontSize: 11))),
                     ],
                   ),
                 )),
           ],
           if (weaknesses.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            const Text('نقاط الحذر:',
+            SizedBox(height: 10),
+            Text('نقاط الحذر:',
                 style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.bold, fontSize: 12)),
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             ...weaknesses.map((w) => Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Row(
                     children: [
-                      const Icon(Icons.warning_amber_rounded, size: 14, color: AppColors.danger),
-                      const SizedBox(width: 6),
+                      Icon(Icons.warning_amber_rounded, size: 14, color: AppColors.danger),
+                      SizedBox(width: 6),
                       Expanded(
                           child: Text(w.toString(),
-                              style: const TextStyle(color: AppColors.text, fontSize: 11))),
+                              style: TextStyle(color: context.palette.text, fontSize: 11))),
                     ],
                   ),
                 )),
@@ -1544,8 +1650,8 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('مؤشر القوة النسبية (RSI 14)',
-                      style: TextStyle(color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 13)),
+                  Text('مؤشر القوة النسبية (RSI 14)',
+                      style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 13)),
                   Text(
                     rsiVal != null ? rsiVal.toStringAsFixed(1) : '-',
                     style: TextStyle(
@@ -1558,7 +1664,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               LinearProgressIndicator(
                 value: rsiVal != null ? (rsiVal / 100).clamp(0.0, 1.0) : 0.5,
                 backgroundColor: Colors.white12,
@@ -1568,27 +1674,27 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 minHeight: 8,
                 borderRadius: BorderRadius.circular(4),
               ),
-              const SizedBox(height: 6),
+              SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('تشبع بيعي (30)', style: TextStyle(color: AppColors.textMuted, fontSize: 10)),
+                  Text('تشبع بيعي (30)', style: TextStyle(color: context.palette.textMuted, fontSize: 10)),
                   Text(
                     rsiVal != null && rsiVal > 70
                         ? 'منطقة تشبع شرائي (Overbought)'
                         : (rsiVal != null && rsiVal < 30
                             ? 'منطقة تشبع بيعي (Oversold)'
                             : 'منطقة معتدلة'),
-                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 10),
+                    style: TextStyle(color: context.palette.textSecondary, fontSize: 10),
                   ),
-                  const Text('تشبع شرائي (70)', style: TextStyle(color: AppColors.textMuted, fontSize: 10)),
+                  Text('تشبع شرائي (70)', style: TextStyle(color: context.palette.textMuted, fontSize: 10)),
                 ],
               ),
             ],
           ),
         ),
 
-        const SizedBox(height: 12),
+        SizedBox(height: 12),
 
         // بطاقات المؤشرات الفنية المنسقة
         _buildDataRow('الاتجاه الفني العام (Trend)', trend == 'bullish' ? 'صاعد ↗️' : (trend == 'bearish' ? 'هابط ↘️' : 'محايد ➡️')),
@@ -1638,9 +1744,9 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       padding: const EdgeInsets.all(16),
       children: [
         // 1. مؤشرات التقييم
-        const Text('مؤشرات التقييم (Valuation Multiples)',
-            style: TextStyle(color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14)),
-        const SizedBox(height: 8),
+        Text('مؤشرات التقييم (Valuation Multiples)',
+            style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14)),
+        SizedBox(height: 8),
         _buildDataRow('مضاعف الربحية (P/E Ratio)', pe != null ? '${_safeNum(pe).toStringAsFixed(1)}' : '-'),
         _buildDataRow('مضاعف القيمة الدفترية (P/B Ratio)', pb != null ? '${_safeNum(pb).toStringAsFixed(1)}' : '-'),
         if (ps != null)
@@ -1649,12 +1755,12 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         _buildDataRow('عائد التوزيعات السنوي', divYield != null ? '${_safeNum(divYield).toStringAsFixed(1)}%' : '-'),
         _buildDataRow('القيمة السوقية للشركة', _formatLargeNumber(mcap)),
 
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // 2. مؤشرات الربحية
-        const Text('مؤشرات الربحية والتشغيل (Profitability)',
-            style: TextStyle(color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14)),
-        const SizedBox(height: 8),
+        Text('مؤشرات الربحية والتشغيل (Profitability)',
+            style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14)),
+        SizedBox(height: 8),
         _buildDataRow('العائد على حقوق المساهمين (ROE)', roe != null ? '${_safeNum(roe).toStringAsFixed(1)}%' : '-'),
         if (roa != null)
           _buildDataRow('العائد على الأصول (ROA)', '${_safeNum(roa).toStringAsFixed(1)}%'),
@@ -1663,12 +1769,12 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         if (netMargin != null)
           _buildDataRow('هامش صافي الربح (Net Margin)', '${_safeNum(netMargin).toStringAsFixed(1)}%'),
 
-        const SizedBox(height: 16),
+        SizedBox(height: 16),
 
         // 3. القوائم المالية الهيكلية
-        const Text('القوائم المالية الهيكلية (Financial Statements)',
-            style: TextStyle(color: AppColors.text, fontWeight: FontWeight.bold, fontSize: 14)),
-        const SizedBox(height: 8),
+        Text('القوائم المالية الهيكلية (Financial Statements)',
+            style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14)),
+        SizedBox(height: 8),
         if (revenue != null) _buildDataRow('الإيرادات (Revenue)', _formatLargeNumber(revenue)),
         if (netIncome != null) _buildDataRow('صافي الدخل (Net Income)', _formatLargeNumber(netIncome)),
         if (totalAssets != null) _buildDataRow('إجمالي الأصول (Assets)', _formatLargeNumber(totalAssets)),
@@ -1702,9 +1808,9 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
   Widget _buildOrderBookTab() {
     if (_orderBook == null ||
         (_orderBook!.bids.isEmpty && _orderBook!.asks.isEmpty)) {
-      return const Center(
+      return Center(
           child: Text('لا توجد بيانات لدفتر الأوامر حالياً',
-              style: TextStyle(color: AppColors.textMuted)));
+              style: TextStyle(color: context.palette.textMuted)));
     }
 
     final bids = _orderBook!.bids;
@@ -1720,7 +1826,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(8.0),
                   child: Text('طلبات الشراء (Bids)',
                       style: TextStyle(
@@ -1744,11 +1850,11 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text('${item.price} ج.م',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     color: AppColors.success,
                                     fontWeight: FontWeight.bold)),
                             Text('${item.volume}',
-                                style: const TextStyle(color: AppColors.textSecondary)),
+                                style: TextStyle(color: context.palette.textSecondary)),
                           ],
                         ),
                       );
@@ -1758,13 +1864,13 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          SizedBox(width: 8),
           // Asks (عروض البيع - أحمر)
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(8.0),
                   child: Text('عروض البيع (Asks)',
                       style: TextStyle(
@@ -1788,11 +1894,11 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text('${item.price} ج.م',
-                                style: const TextStyle(
+                                style: TextStyle(
                                     color: AppColors.danger,
                                     fontWeight: FontWeight.bold)),
                             Text('${item.volume}',
-                                style: const TextStyle(color: AppColors.textSecondary)),
+                                style: TextStyle(color: context.palette.textSecondary)),
                           ],
                         ),
                       );
@@ -1810,16 +1916,17 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
   // ─── Tab 5: Disclosures ────────────────────────────────────────────────────
 
   Widget _buildDisclosuresTab() {
-    if (_disclosures.isEmpty) {
-      return const Center(
+    final disclosures = deduplicateDisclosures(_disclosures);
+    if (disclosures.isEmpty) {
+      return Center(
           child: Text('لا توجد إفصاحات مسجلة',
-              style: TextStyle(color: AppColors.textMuted)));
+              style: TextStyle(color: context.palette.textMuted)));
     }
     return ListView.builder(
       padding: const EdgeInsets.all(12),
-      itemCount: _disclosures.length,
+      itemCount: disclosures.length,
       itemBuilder: (context, index) {
-        final d = _disclosures[index];
+        final d = disclosures[index];
         return Container(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(12),
@@ -1842,27 +1949,27 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(d.category,
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: AppColors.warning,
                             fontSize: 11,
                             fontWeight: FontWeight.bold)),
                   ),
                   Text(
                     '${d.date.day}/${d.date.month}/${d.date.year}',
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+                    style: TextStyle(color: context.palette.textMuted, fontSize: 11),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               Text(d.title,
-                  style: const TextStyle(
-                      color: AppColors.text,
+                  style: TextStyle(
+                      color: context.palette.text,
                       fontWeight: FontWeight.bold,
                       fontSize: 14)),
               if (d.summary != null) ...[
-                const SizedBox(height: 4),
+                SizedBox(height: 4),
                 Text(d.summary!,
-                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                    style: TextStyle(color: context.palette.textSecondary, fontSize: 12)),
               ],
             ],
           ),
@@ -1875,16 +1982,16 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
 
   Widget _buildStockNewsTab() {
     if (_newsFuture == null) {
-      return const Center(child: Text('اضغط على تبويب الأخبار لتحميلها'));
+      return Center(child: Text('اضغط على تبويب الأخبار لتحميلها'));
     }
     return FutureBuilder<dynamic>(
       future: _newsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppColors.primaryLight));
+          return Center(child: CircularProgressIndicator(color: AppColors.primaryLight));
         }
         if (snapshot.hasError) {
-          return Center(child: Text('خطأ: ${snapshot.error}', style: const TextStyle(color: AppColors.danger)));
+          return Center(child: Text('خطأ: ${snapshot.error}', style: TextStyle(color: AppColors.danger)));
         }
         final raw = snapshot.data;
         List<dynamic> news = [];
@@ -1897,15 +2004,18 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             news = listCandidate;
           }
         }
+        // Apply deduplication
+        news = deduplicateNews(news);
+
         if (news.isEmpty) {
-          return const Center(
+          return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.newspaper_outlined, size: 64, color: AppColors.textMuted),
+                Icon(Icons.newspaper_outlined, size: 64, color: context.palette.textMuted),
                 SizedBox(height: 16),
                 Text('لا توجد أخبار متاحة لهذا السهم حالياً',
-                    style: TextStyle(color: AppColors.textMuted)),
+                    style: TextStyle(color: context.palette.textMuted)),
               ],
             ),
           );
@@ -1913,7 +2023,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         return ListView.separated(
           padding: const EdgeInsets.all(12),
           itemCount: news.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          separatorBuilder: (_, __) => SizedBox(height: 8),
           itemBuilder: (context, index) {
             final item = news[index] is Map
                 ? Map<String, dynamic>.from(news[index] as Map)
@@ -1922,10 +2032,11 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 item['headline']?.toString() ??
                 'خبر';
             final source = item['source']?.toString() ?? '';
-            final date = item['published_at']?.toString() ??
+            final rawDate = item['published_at']?.toString() ??
                 item['date']?.toString() ??
                 item['created_at']?.toString() ??
                 '';
+            final date = formatRelativeTimeArabic(rawDate);
             final summary = item['summary']?.toString() ??
                 item['description']?.toString() ??
                 '';
@@ -1941,29 +2052,29 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title,
-                      style: const TextStyle(
-                          color: AppColors.text,
+                      style: TextStyle(
+                          color: context.palette.text,
                           fontSize: 13,
                           fontWeight: FontWeight.bold)),
                   if (summary.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    SizedBox(height: 4),
                     Text(summary,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 11)),
+                        style: TextStyle(color: context.palette.textSecondary, fontSize: 11)),
                   ],
                   if (source.isNotEmpty || date.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                    SizedBox(height: 6),
                     Row(
                       children: [
                         if (source.isNotEmpty)
                           Text(source,
-                              style: const TextStyle(fontSize: 10, color: AppColors.primaryLight)),
+                              style: TextStyle(fontSize: 10, color: AppColors.primaryLight)),
                         if (source.isNotEmpty && date.isNotEmpty)
-                          const Text(' • ', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          Text(' • ', style: TextStyle(fontSize: 10, color: context.palette.textMuted)),
                         if (date.isNotEmpty)
-                          Text(date.split('T').first,
-                              style: const TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          Text(date,
+                              style: TextStyle(fontSize: 10, color: context.palette.textMuted)),
                       ],
                     ),
                   ],
@@ -1984,7 +2095,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
       ]),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
-          return const Center(
+          return Center(
             child: CircularProgressIndicator(color: AppColors.quantumEmerald),
           );
         }
@@ -2005,27 +2116,27 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppColors.quantumGlass,
+                color: context.palette.surfaceMuted,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.quantumGlassBorder),
+                border: Border.all(color: context.palette.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'خطة التداول الرسمية (من المحرك)',
                     style: TextStyle(
-                        color: Colors.white,
+                        color: context.palette.text,
                         fontWeight: FontWeight.bold,
                         fontSize: 15),
                   ),
-                  const SizedBox(height: 8),
+                  SizedBox(height: 8),
                   if (tradePlan['reference_entry_price'] == null &&
                       tradePlan['target_1'] == null)
                     Text(
                       tradePlan['message']?.toString() ??
                           'لا توجد خطة تداول رسمية مفعلة حالياً لهذا السهم.',
-                      style: const TextStyle(color: Colors.white60, fontSize: 12),
+                      style: TextStyle(color: context.palette.textMuted, fontSize: 12),
                     )
                   else ...[
                     _buildDataRow(
@@ -2046,7 +2157,11 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                     ),
                     _buildDataRow(
                       'وقف الخسارة',
-                      '${tradePlan['stop_loss'] ?? '—'}',
+                      _formatStopLossWithValidation(
+                        tradePlan['stop_loss'],
+                        tradePlan['reference_entry_price'],
+                        tradePlan['signal'],
+                      ),
                     ),
                     _buildDataRow(
                       'العائد / المخاطرة',
@@ -2056,29 +2171,29 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppColors.quantumGlass,
+                color: context.palette.surfaceMuted,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.quantumGlassBorder),
+                border: Border.all(color: context.palette.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'دورة حياة الفرصة',
                     style: TextStyle(
-                        color: Colors.white,
+                        color: context.palette.text,
                         fontWeight: FontWeight.bold,
                         fontSize: 15),
                   ),
-                  const SizedBox(height: 8),
+                  SizedBox(height: 8),
                   if (!lifecycle.available)
-                    const Text(
+                    Text(
                       'لا تتوفر بيانات دورة حياة مسجلة لهذا السهم حالياً.',
-                      style: TextStyle(color: Colors.white60, fontSize: 12),
+                      style: TextStyle(color: context.palette.textMuted, fontSize: 12),
                     )
                   else ...[
                     _buildDataRow(
@@ -2090,29 +2205,29 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
                       lifecycle.signalState ?? '—',
                     ),
                     if (lifecycle.eventsTimeline.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      const Text(
+                      SizedBox(height: 10),
+                      Text(
                         'الخط الزمني للأحداث (Timeline)',
                         style: TextStyle(
                             color: AppColors.quantumGold,
                             fontWeight: FontWeight.bold,
                             fontSize: 13),
                       ),
-                      const SizedBox(height: 6),
+                      SizedBox(height: 6),
                       ...lifecycle.eventsTimeline.take(15).map((ev) => Padding(
                             padding: const EdgeInsets.only(bottom: 6),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(Icons.circle,
+                                Icon(Icons.circle,
                                     size: 7, color: AppColors.quantumEmerald),
-                                const SizedBox(width: 8),
+                                SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     '${ev['event_type'] ?? ev['to_state'] ?? ev['state'] ?? 'حدث'}'
                                     '${ev['created_at'] != null ? ' • ${ev['created_at']}' : ''}',
-                                    style: const TextStyle(
-                                        color: Colors.white70, fontSize: 12),
+                                    style: TextStyle(
+                                        color: context.palette.textSecondary, fontSize: 12),
                                   ),
                                 ),
                               ],
@@ -2129,6 +2244,23 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
     );
   }
 
+  String _formatStopLossWithValidation(dynamic rawStopLoss, dynamic refPrice, dynamic action) {
+    final double? referencePrice = _safeToDouble(refPrice);
+    final double? stopLoss = resolveStopLossPrice(
+      rawStopLoss: rawStopLoss,
+      referencePrice: referencePrice,
+      action: action?.toString(),
+    );
+    if (stopLoss == null) return '— (غير صالح)';
+    return formatStopLoss(stopLoss: stopLoss, referencePrice: referencePrice) ?? '${stopLoss.toStringAsFixed(2)} ج.م';
+  }
+
+  double? _safeToDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    if (v != null) return double.tryParse(v.toString());
+    return null;
+  }
+
   Widget _buildDataRow(String title, String value) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
@@ -2142,10 +2274,10 @@ class _StockHistoryScreenState extends State<StockHistoryScreen>
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(title,
-              style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+              style: TextStyle(color: context.palette.textSecondary, fontSize: 13)),
           Text(value,
-              style: const TextStyle(
-                  color: AppColors.text,
+              style: TextStyle(
+                  color: context.palette.text,
                   fontWeight: FontWeight.bold,
                   fontSize: 13)),
         ],
@@ -2168,7 +2300,7 @@ class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {
   Widget build(
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     return Container(
-      color: AppColors.surface,
+      color: context.palette.surface,
       child: tabBar,
     );
   }

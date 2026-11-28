@@ -6,8 +6,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'main.dart';
 import 'theme/colors.dart';
+import 'theme/app_palette.dart';
 // THEME-OVERHAUL-2: DashboardScreen اتشال من الـ tabs (اتدمج في الأسواق)
 // لو محتاجينه لاحقاً في الـ Drawer، نرجع الـ import
 import 'screens/stocks_screen.dart';
@@ -27,6 +30,8 @@ import 'screens/webview_screen.dart';
 import 'screens/metals_screen.dart';
 import 'screens/learning_backtest_screen.dart';
 import 'core/share.dart';
+import 'core/official_links.dart';
+import 'widgets/market_badge.dart';
 import 'screens/notifications_screen.dart';
 import 'screens/alerts_center_screen.dart';
 import 'screens/news_screen.dart';
@@ -352,19 +357,19 @@ class _MainNavigatorState extends State<MainNavigator> {
         drawer: _buildDrawer(),
         // ── Persistent AppBar with drawer toggle + command bar ──
         appBar: AppBar(
-          backgroundColor: AppColors.surface,
+          backgroundColor: context.palette.surface,
           elevation: 0,
           leading: IconButton(
-            icon: const Icon(Icons.menu_rounded, color: AppColors.text),
+            icon: Icon(Icons.menu_rounded, color: context.palette.text),
             onPressed: () => _scaffoldKey.currentState?.openDrawer(),
           ),
-          title: const Text(
+          title: Text(
             'مساعد الاستثمار',
             style: TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.w800,
               fontSize: 18,
-              color: AppColors.text,
+              color: context.palette.text,
             ),
           ),
           actions: [
@@ -378,8 +383,8 @@ class _MainNavigatorState extends State<MainNavigator> {
                   clipBehavior: Clip.none,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.notifications_rounded,
-                          color: AppColors.text),
+                      icon: Icon(Icons.notifications_rounded,
+                          color: context.palette.text),
                       onPressed: () => _navigateTo(const NotificationsScreen()),
                     ),
                     if (count > 0)
@@ -412,62 +417,116 @@ class _MainNavigatorState extends State<MainNavigator> {
               },
             ),
             // Market Selector Dropdown
-            Theme(
-              data: Theme.of(context).copyWith(
-                cardColor: AppColors.surface,
+            PopupMenuButton<String>(
+              initialValue: _selectedMarket,
+              onSelected: _changeMarket,
+              color: Theme.of(context).colorScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 8,
+              shadowColor: Colors.black.withValues(alpha: 0.4),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: context.palette.border, width: 1),
               ),
-              child: PopupMenuButton<String>(
-                initialValue: _selectedMarket,
-                onSelected: _changeMarket,
-                child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 12),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: AppColors.border),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _selectedMarket,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.text,
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  border: Border.all(color: context.palette.border),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MarketBadgeWidget(
+                        marketCode: _selectedMarket, height: 22, showCode: true),
+                    const SizedBox(width: 2),
+                    Icon(Icons.arrow_drop_down,
+                        size: 16, color: context.palette.text),
+                  ],
+                ),
+              ),
+              itemBuilder: (context) => _loadingMarkets
+                  ? [
+                      const PopupMenuItem<String>(
+                        enabled: false,
+                        child: SizedBox(
+                          width: 180,
+                          height: 40,
+                          child: Center(
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.primary)),
                         ),
                       ),
-                      const Icon(Icons.arrow_drop_down,
-                          size: 16, color: AppColors.text),
-                    ],
-                  ),
-                ),
-                itemBuilder: (context) => _loadingMarkets
-                    ? [
-                        const PopupMenuItem<String>(
-                          enabled: false,
-                          child: SizedBox(
-                            width: 160,
-                            height: 32,
-                            child: Center(
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: AppColors.primary)),
+                    ]
+                  : _marketOptions.map((option) {
+                      final isSelected = option.code == _selectedMarket;
+                      return PopupMenuItem<String>(
+                        value: option.code,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MarketBadgeWidget(
+                                marketCode: option.code,
+                                height: 22,
+                                showCode: true,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  option.label,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? AppColors.primary
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (isSelected) ...[
+                                const SizedBox(width: 8),
+                                const Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: AppColors.primary,
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ]
-                    : _marketOptions.map((option) {
-                        return PopupMenuItem<String>(
-                          value: option.code,
-                          child: Text('${option.code} (${option.label})',
-                              style: const TextStyle(color: AppColors.text)),
-                        );
-                      }).toList(),
-              ),
+                      );
+                    }).toList(),
             ),
             IconButton(
-              icon: const Icon(Icons.search_rounded, color: AppColors.text),
+              icon: Icon(Icons.search_rounded, color: context.palette.text),
               onPressed: _showCommandBar,
+            ),
+            // Theme toggle (dark / light) — 1 tap from anywhere
+            Consumer(
+              builder: (context, ref, _) {
+                final isDark = ref.watch(darkModeProvider);
+                return IconButton(
+                  icon: Icon(isDark ? Icons.light_mode : Icons.dark_mode,
+                      color: context.palette.text),
+                  tooltip: isDark ? 'الوضع الفاتح' : 'الوضع الداكن',
+                  onPressed: () async {
+                    final next = !isDark;
+                    ref.read(darkModeProvider.notifier).state = next;
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool('dark_mode', next);
+                  },
+                );
+              },
             ),
             if (_isLoggedIn)
               GestureDetector(
@@ -523,8 +582,8 @@ class _MainNavigatorState extends State<MainNavigator> {
         // مفيش FAB — التطبيق المؤسسي مفيهوش أزرار عشوائية
         bottomNavigationBar: Container(
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: const Border(top: BorderSide(color: AppColors.border, width: 1)),
+            color: context.palette.surface,
+            border: Border(top: BorderSide(color: context.palette.border, width: 1)),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.35),
@@ -540,7 +599,7 @@ class _MainNavigatorState extends State<MainNavigator> {
             backgroundColor: Colors.transparent,
             elevation: 0,
             selectedItemColor: AppColors.primaryLight,
-            unselectedItemColor: AppColors.textMuted,
+            unselectedItemColor: context.palette.textMuted,
             selectedFontSize: 11,
             unselectedFontSize: 10,
             items: const [
@@ -601,7 +660,7 @@ void _showCommandBar() {
   // ===========================================================================
   Widget _buildDrawer() {
     return Drawer(
-      backgroundColor: AppColors.background,
+      backgroundColor: context.palette.background,
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: ListView(
@@ -835,9 +894,25 @@ void _showCommandBar() {
               ],
             ),
 
-            const Divider(color: AppColors.quantumGlassBorder, height: 20),
+            Divider(color: context.palette.border, height: 20),
 
-            // ── 4. الحساب والاشتراك ──
+            // ── مجتمعنا وروابطنا ──
+            _buildTreeCategory(
+              title: 'مجتمعنا وروابطنا',
+              icon: Icons.people_rounded,
+              badgeCount: '5',
+              accentColor: AppColors.info,
+              children: [
+                _buildTreeSubItem(Icons.language, 'الموقع الإلكتروني', () => OfficialLinks.openUrl(OfficialLinks.website)),
+                _buildTreeSubItem(Icons.smart_toy_rounded, 'بوت التحليل على تليجرام', () => OfficialLinks.openUrl(OfficialLinks.telegramBot)),
+                _buildTreeSubItem(Icons.send_rounded, 'قناة تليجرام', () => OfficialLinks.openUrl(OfficialLinks.telegram)),
+                _buildTreeSubItem(Icons.chat_rounded, 'جروب واتساب', () => OfficialLinks.openUrl(OfficialLinks.whatsapp)),
+                _buildTreeSubItem(Icons.facebook_rounded, 'صفحة فيسبوك', () => OfficialLinks.openUrl(OfficialLinks.facebook)),
+              ],
+            ),
+
+            Divider(color: context.palette.border, height: 20),
+
             _buildTreeSubItem(Icons.card_membership_rounded, 'باقات الاشتراك والترقية', () => _navigateTo(const SubscriptionScreen())),
             _buildTreeSubItem(Icons.settings_rounded, 'الإعدادات العامة', () => _navigateTo(const SettingsScreen())),
             _buildTreeSubItem(Icons.share_rounded, 'مشاركة التطبيق', () => _showShareSheet(context)),
@@ -854,11 +929,11 @@ void _showCommandBar() {
             const SizedBox(height: 16),
             // FIX (FLUTTER-PROD-1): استخدم الإصدار الفعلي من pubspec (3.0.1+44)
             // بدل ما نظهر '2.0.2' القديم
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Text(
-                'الإصدار 3.1.0+45 • © 2026 مساعد الاستثمار',
-                style: TextStyle(fontSize: 10, color: Colors.white38),
+                'الإصدار 3.1.1+46 • © 2026 مساعد الاستثمار',
+                style: TextStyle(fontSize: 10, color: context.palette.textMuted),
               ),
             ),
             const SizedBox(height: 24),
@@ -889,7 +964,7 @@ void _showCommandBar() {
         ),
         title: Text(
           title,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+          style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 13),
         ),
         trailing: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -910,10 +985,10 @@ void _showCommandBar() {
   Widget _buildTreeSubItem(IconData icon, String title, VoidCallback onTap) {
     return ListTile(
       contentPadding: const EdgeInsets.only(right: 28, left: 16),
-      leading: Icon(icon, color: Colors.white70, size: 18),
+      leading: Icon(icon, color: context.palette.textSecondary, size: 18),
       title: Text(
         title,
-        style: const TextStyle(color: Colors.white70, fontSize: 12),
+        style: TextStyle(color: context.palette.textSecondary, fontSize: 12),
       ),
       onTap: () {
         Navigator.pop(context);
@@ -1129,9 +1204,9 @@ class _CommandBarDialogState extends State<_CommandBarDialog> {
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: AppColors.surface,
+                          color: context.palette.surface,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.border),
+                          border: Border.all(color: context.palette.border),
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,

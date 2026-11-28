@@ -236,7 +236,7 @@ class _LearningBacktestScreenState extends State<LearningBacktestScreen>
                       borderRadius: BorderRadius.circular(10)),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      dropdownColor: AppColors.surfaceMuted,
+                      dropdownColor: Theme.of(context).colorScheme.surface,
                       isExpanded: true,
                       value: _strategy,
                       items: const [
@@ -626,15 +626,15 @@ class _LearningBacktestScreenState extends State<LearningBacktestScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('حالة التدريب الذاتي',
-                    style: AppTypography.titleSmall),
+                Text('حالة التدريب الذاتي',
+                    style: AppTypography.titleSmall(context)),
                 const SizedBox(height: 6),
                 Text('النماذج المدربة: $trained',
-                    style: AppTypography.bodySmall),
+                    style: AppTypography.bodySmall(context)),
                 if (accuracy != null)
                   Text(
                       'الدقة المتوسطة: ${(accuracy).toDouble().toStringAsFixed(1)}%',
-                      style: AppTypography.bodySmall),
+                      style: AppTypography.bodySmall(context)),
               ],
             ),
           ),
@@ -665,20 +665,20 @@ class _LearningBacktestScreenState extends State<LearningBacktestScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('الدروس المستفادة', style: AppTypography.titleSmall),
+          Text('الدروس المستفادة', style: AppTypography.titleSmall(context)),
           const SizedBox(height: 8),
           if (lessons.isNotEmpty)
             ...lessons.map((lesson) => Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text('• $lesson', style: AppTypography.bodySmall))),
+                child: Text('• $lesson', style: AppTypography.bodySmall(context)))),
           if (patterns.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text('أنماط جديدة',
-                style: AppTypography.bodySmall.copyWith(
+                style: AppTypography.bodySmall(context).copyWith(
                     fontWeight: FontWeight.bold, color: AppColors.primaryGlow)),
             ...patterns.map((pattern) => Padding(
                 padding: const EdgeInsets.only(bottom: 4, top: 4),
-                child: Text('• $pattern', style: AppTypography.bodySmall))),
+                child: Text('• $pattern', style: AppTypography.bodySmall(context)))),
           ],
         ],
       ),
@@ -799,7 +799,7 @@ class _LearningBacktestScreenState extends State<LearningBacktestScreen>
             const SizedBox(height: 8),
             Text(
                 'قم بالترقية للوصول إلى اختبار الاستراتيجيات وتحليلات AI المتقدمة',
-                style: AppTypography.bodyMedium
+                style: AppTypography.bodyMedium(context)
                     .copyWith(color: AppColors.textSecondary),
                 textAlign: TextAlign.center),
             const SizedBox(height: 20),

@@ -614,7 +614,7 @@ class _TradingJournalScreenState extends State<TradingJournalScreen>
                       size: 16, color: AppColors.primary),
                   const SizedBox(width: 8),
                   Text('الأداء حسب الاستراتيجية',
-                      style: AppTypography.titleSmall),
+                      style: AppTypography.titleSmall(context)),
                 ]),
                 const Divider(height: 16),
                 ...stats.byStrategy.entries.map((entry) {
@@ -668,7 +668,7 @@ class _TradingJournalScreenState extends State<TradingJournalScreen>
                       size: 16, color: AppColors.primary),
                   const SizedBox(width: 8),
                   Text('الأداء حسب الحالة النفسية',
-                      style: AppTypography.titleSmall),
+                      style: AppTypography.titleSmall(context)),
                 ]),
                 const Divider(height: 16),
                 ...stats.byEmotion.entries.map((entry) {

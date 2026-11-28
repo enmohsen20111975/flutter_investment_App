@@ -72,7 +72,13 @@ class SubscriptionStatus {
 
   bool get isAdmin => tier == 'admin' || tier == 'superadmin' || tier == 'owner';
   bool get isPlus => tier == 'plus' || isPremium;
-  bool get isPremium => tier == 'premium' || isAdmin || isTrial;
+  bool get isPremium =>
+      tier == 'premium' ||
+      tier == 'pro' ||
+      tier == 'vip_pass' ||
+      tier.startsWith('b2b_') ||
+      isAdmin ||
+      isTrial;
   bool get isFree => !isPlus && !isPremium;
 
   bool hasFeature(String feature) {
@@ -135,12 +141,12 @@ class SubscriptionStatus {
     }
   }
 
-  factory SubscriptionStatus.fromJson(Map<String, dynamic> json) {
+factory SubscriptionStatus.fromJson(Map<String, dynamic> json) {
     final rawSub = json['subscription'];
     final Map<String, dynamic> sub = (rawSub is Map)
         ? Map<String, dynamic>.from(rawSub)
         : json;
-        
+
     final rawUsage = json['usage_today'];
     final Map<String, dynamic> usage = (rawUsage is Map)
         ? Map<String, dynamic>.from(rawUsage)
@@ -151,8 +157,27 @@ class SubscriptionStatus {
         ? Map<String, dynamic>.from(rawLimits)
         : {};
 
-    final String rawTier = (sub['tier'] ?? sub['plan_id'] ?? sub['role'] ?? 'free').toString().toLowerCase();
-    final bool isTrialActive = parseBool(sub['is_trial']) ?? parseBool(json['is_trial']) ?? true; // Default 30-day trial enabled
+    // Parse tier from multiple possible locations (backend sends 'tier', 'plan_name', 'plan_id')
+    final String rawTier = (sub['tier'] ?? sub['plan_name'] ?? sub['plan_id'] ?? json['tier'] ?? 'free').toString().toLowerCase();
+
+    // Parse isTrial STRICTLY - never default to true!
+    // Backend sends is_in_trial inside subscription or trial object
+    final bool isTrialActive = parseBool(sub['is_in_trial'])
+        ?? parseBool(json['trial']?['is_in_trial'])
+        ?? parseBool(sub['is_trial'])
+        ?? false;
+
+    // Parse maxWatchlist/maxPortfolio from plan object or limits with FREE defaults (3), not 999
+    final int maxWatchlist = parseInt(sub['plan']?['max_watchlist'])
+        ?? parseInt(limitMap['max_watchlist_items'])
+        ?? (rawTier == 'free' ? 3 : 999);
+
+    final int maxPortfolio = parseInt(sub['plan']?['max_portfolio'])
+        ?? parseInt(limitMap['max_portfolio_items'])
+        ?? (rawTier == 'free' ? 3 : 999);
+
+    final int maxDailyAiAnalysis = parseInt(limitMap['max_ai_analysis_per_day'])
+        ?? (rawTier == 'free' ? 2 : 999);
 
     return SubscriptionStatus(
       tier: rawTier,
@@ -168,9 +193,9 @@ class SubscriptionStatus {
       paymentProvider: parseString(sub['payment_provider']),
       usageToday: usage.map((k, v) => MapEntry(k, parseInt(v) ?? 0)),
       limits: limitMap.map((k, v) => MapEntry(k, parseInt(v))),
-      maxWatchlist: parseInt(limitMap['max_watchlist_items']) ?? 999,
-      maxPortfolio: parseInt(limitMap['max_portfolio_items']) ?? 999,
-      maxDailyAiAnalysis: parseInt(limitMap['max_ai_analysis_per_day']) ?? 999,
+      maxWatchlist: maxWatchlist,
+      maxPortfolio: maxPortfolio,
+      maxDailyAiAnalysis: maxDailyAiAnalysis,
     );
   }
 
@@ -238,7 +263,7 @@ class SubscriptionService {
       if (user?.isAdmin == true) {
         _currentStatus = SubscriptionStatus(
           tier: 'admin',
-          isTrial: true,
+          isTrial: false,
           isActive: true,
           maxWatchlist: 999,
           maxPortfolio: 999,
@@ -253,14 +278,14 @@ class SubscriptionService {
       if (user?.isAdmin == true) {
         _currentStatus = SubscriptionStatus(
           tier: 'admin',
-          isTrial: true,
+          isTrial: false,
           isActive: true,
           maxWatchlist: 999,
           maxPortfolio: 999,
           maxDailyAiAnalysis: 999,
         );
       } else {
-        _currentStatus ??= SubscriptionStatus(tier: 'free', isTrial: true);
+        _currentStatus ??= SubscriptionStatus(tier: 'free', isTrial: false);
       }
     }
     return _currentStatus!;

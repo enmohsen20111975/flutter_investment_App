@@ -718,9 +718,9 @@ class _AlertsCenterScreenState extends State<AlertsCenterScreen> {
                                 color: AppColors.primary, size: 18),
                           ),
                           const SizedBox(width: 10),
-                          const Expanded(
+                          Expanded(
                             child: Text('إنشاء تنبيه سعر جديد',
-                                style: AppTypography.titleSmall),
+                                style: AppTypography.titleSmall(context)),
                           ),
                           IconButton(
                             icon: const Icon(Icons.close_rounded,

@@ -187,7 +187,7 @@ class _CurrencyScreenState extends State<CurrencyScreen> {
                             const SizedBox(height: 4),
                             Text(
                                 'سعر الصرف: ${_result!.rate.toStringAsFixed(4)}',
-                                style: AppTypography.bodySmall),
+                                style: AppTypography.bodySmall(context)),
                           ]),
                         ),
                       ],
@@ -238,6 +238,7 @@ class _CurrencyScreenState extends State<CurrencyScreen> {
     final validValue = currencies.any((c) => c.code == value) ? value : null;
     return DropdownButtonFormField<String>(
       initialValue: validValue,
+      dropdownColor: Theme.of(context).colorScheme.surface,
       decoration: InputDecoration(
           filled: true,
           fillColor: AppColors.surfaceMuted,
@@ -247,7 +248,8 @@ class _CurrencyScreenState extends State<CurrencyScreen> {
       items: currencies
           .map((c) => DropdownMenuItem(
               value: c.code,
-              child: Text(c.code, style: const TextStyle(fontSize: 14))))
+              child: Text(c.code,
+                  style: const TextStyle(fontSize: 14, color: AppColors.text))))
           .toList(),
       onChanged: onChanged,
     );

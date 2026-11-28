@@ -2,14 +2,14 @@
 // مساعد الاستثمار Flutter - Typography Theme
 // ============================================================================
 //
-// THEME OVERHAUL (2026-10-10) — Institutional Dark Design System:
-//   - اعتماد خط Cairo (عربي مالي رسمي) بأوزان مدروسة
-//   - إجبار الأرقام على tabularFigures (ما تهتزش أثناء تحديث الأسعار)
-//   - أوزان واضحة: w400 (body), w600 (titles), w800 (headlines)
+// Typography styles are now theme-aware: text colors come from the active
+// `AppPalette` (dark/light) so copy/paste text stays readable in both modes.
+// Call sites pass the current BuildContext: AppTypography.titleSmall(context).
 // ============================================================================
 
 import 'package:flutter/material.dart';
 import 'colors.dart';
+import 'app_palette.dart';
 
 class AppTypography {
   AppTypography._();
@@ -18,7 +18,7 @@ class AppTypography {
   // لو Cairo مش متاح على الجهاز، بيرجع لـ default flutter font تلقائياً
   // (ما يكسرش التطبيق — بس بيستخدم Cairo لو موجود)
   static const String? _fontFamily = null;  // null = default flutter font
-  // TODO: لو عايزين Cairo، نضيف google_fonts package ونـ use GoogleFonts.cairo()
+  // Note: uses system font; add google_fonts if bundled Cairo font is desired.
 
   // Font feature: tabularFigures — أرقام جدولية مصفوفة (لا اهتزاز في الأسعار)
   static const List<FontFeature> _tabularFigures = [
@@ -37,153 +37,70 @@ class AppTypography {
   static const double xxxxl = 36;
   static const double xxxxxl = 48;
 
-  // Pre-built Text Styles — كلها بـ Cairo + tabularFigures
-  static const TextStyle headline1 = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xxxxl,
-    fontWeight: FontWeight.w800,
-    color: AppColors.text,
-    height: 1.2,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle _base(BuildContext context,
+      {required double size, required FontWeight weight, required Color color}) {
+    return TextStyle(
+      fontFamily: _fontFamily,
+      fontSize: size,
+      fontWeight: weight,
+      color: color,
+      fontFeatures: _tabularFigures,
+    );
+  }
 
-  static const TextStyle headline2 = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xxxl,
-    fontWeight: FontWeight.w700,
-    color: AppColors.text,
-    height: 1.2,
-    fontFeatures: _tabularFigures,
-  );
+  // Pre-built Text Styles — palette-aware (색이 تتFlip بين الفاتح والداكن)
+  static TextStyle headline1(BuildContext context) => _base(context,
+      size: xxxxl, weight: FontWeight.w800, color: context.palette.text);
 
-  static const TextStyle headline3 = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xxl,
-    fontWeight: FontWeight.w700,
-    color: AppColors.text,
-    height: 1.3,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle headline2(BuildContext context) => _base(context,
+      size: xxxl, weight: FontWeight.w700, color: context.palette.text);
 
-  static const TextStyle headline4 = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xl,
-    fontWeight: FontWeight.w600,
-    color: AppColors.text,
-    height: 1.3,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle headline3(BuildContext context) => _base(context,
+      size: xxl, weight: FontWeight.w700, color: context.palette.text);
 
-  static const TextStyle titleLarge = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: lg,
-    fontWeight: FontWeight.w600,
-    color: AppColors.text,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle headline4(BuildContext context) => _base(context,
+      size: xl, weight: FontWeight.w600, color: context.palette.text);
 
-  static const TextStyle titleMedium = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: md,
-    fontWeight: FontWeight.w600,
-    color: AppColors.text,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle titleLarge(BuildContext context) => _base(context,
+      size: lg, weight: FontWeight.w600, color: context.palette.text);
 
-  static const TextStyle titleSmall = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: base,
-    fontWeight: FontWeight.w600,
-    color: AppColors.text,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle titleMedium(BuildContext context) => _base(context,
+      size: md, weight: FontWeight.w600, color: context.palette.text);
 
-  static const TextStyle bodyLarge = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: md,
-    fontWeight: FontWeight.w400,
-    color: AppColors.text,
-    height: 1.5,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle titleSmall(BuildContext context) => _base(context,
+      size: base, weight: FontWeight.w600, color: context.palette.text);
 
-  static const TextStyle bodyMedium = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: base,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textSecondary,
-    height: 1.5,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle bodyLarge(BuildContext context) => _base(context,
+      size: md, weight: FontWeight.w400, color: context.palette.text);
 
-  static const TextStyle bodySmall = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: sm,
-    fontWeight: FontWeight.w400,
-    color: AppColors.textMuted,
-    height: 1.5,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle bodyMedium(BuildContext context) => _base(context,
+      size: base, weight: FontWeight.w400, color: context.palette.textSecondary);
 
-  static const TextStyle labelLarge = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: base,
-    fontWeight: FontWeight.w500,
-    color: AppColors.textSecondary,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle bodySmall(BuildContext context) => _base(context,
+      size: sm, weight: FontWeight.w400, color: context.palette.textMuted);
 
-  static const TextStyle labelSmall = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xs,
-    fontWeight: FontWeight.w500,
-    color: AppColors.textMuted,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle labelLarge(BuildContext context) => _base(context,
+      size: base, weight: FontWeight.w500, color: context.palette.textSecondary);
+
+  static TextStyle labelSmall(BuildContext context) => _base(context,
+      size: xs, weight: FontWeight.w500, color: context.palette.textMuted);
 
   // ─── Numeric styles (للأسعار/النسب) — tabularFigures إجباري ────────────────────
-  static const TextStyle priceLarge = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: xxl,
-    fontWeight: FontWeight.w800,
-    color: AppColors.text,
-    height: 1.2,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle priceLarge(BuildContext context) => _base(context,
+      size: xxl, weight: FontWeight.w800, color: context.palette.text);
 
-  static const TextStyle priceMedium = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: md,
-    fontWeight: FontWeight.w700,
-    color: AppColors.text,
-    height: 1.3,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle priceMedium(BuildContext context) => _base(context,
+      size: md, weight: FontWeight.w700, color: context.palette.text);
 
-  static const TextStyle priceSmall = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: base,
-    fontWeight: FontWeight.w600,
-    color: AppColors.text,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle priceSmall(BuildContext context) => _base(context,
+      size: base, weight: FontWeight.w600, color: context.palette.text);
 
-  static const TextStyle percentChange = TextStyle(
-    fontFamily: _fontFamily,
-    fontSize: sm,
-    fontWeight: FontWeight.w600,
-    height: 1.4,
-    fontFeatures: _tabularFigures,
-  );
+  static TextStyle percentChange(BuildContext context) => _base(context,
+      size: sm, weight: FontWeight.w600, color: context.palette.text);
 }
 
-// App Theme Data
+// App Theme Data (kept for reference; not wired into MaterialApp — main.dart
+// owns the active ThemeData). Dark-optimized defaults.
 class AppTheme {
   AppTheme._();
 
@@ -201,6 +118,20 @@ class AppTheme {
           onSecondary: AppColors.white,
           onSurface: AppColors.text,
           onError: AppColors.white,
+        ),
+        textTheme: const TextTheme(
+          displayLarge: TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: AppColors.text),
+          displayMedium: TextStyle(fontSize: 36, fontWeight: FontWeight.w700, color: AppColors.text),
+          displaySmall: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: AppColors.text),
+          headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: AppColors.text),
+          titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.text),
+          titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.text),
+          titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.text),
+          bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: AppColors.text),
+          bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: AppColors.textSecondary),
+          bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: AppColors.textMuted),
+          labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSecondary),
+          labelSmall: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: AppColors.textMuted),
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.surface,
@@ -279,6 +210,20 @@ class AppTheme {
           onSecondary: AppColors.white,
           onSurface: AppColors.textDark,
           onError: AppColors.white,
+        ),
+        textTheme: const TextTheme(
+          displayLarge: TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: AppColors.textDark),
+          displayMedium: TextStyle(fontSize: 36, fontWeight: FontWeight.w700, color: AppColors.textDark),
+          displaySmall: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: AppColors.textDark),
+          headlineMedium: TextStyle(fontSize: 24, fontWeight: FontWeight.w600, color: AppColors.textDark),
+          titleLarge: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textDark),
+          titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.textDark),
+          titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textDark),
+          bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: AppColors.textDark),
+          bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: AppColors.textSecondaryDark),
+          bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: AppColors.textMutedDark),
+          labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSecondaryDark),
+          labelSmall: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: AppColors.textMutedDark),
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.surfaceDark,

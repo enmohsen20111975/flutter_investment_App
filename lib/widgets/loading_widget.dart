@@ -33,7 +33,7 @@ class LoadingWidget extends StatelessWidget {
               const SizedBox(height: 16),
               Text(
                 message ?? 'جاري التحميل...',
-                style: AppTypography.bodyMedium.copyWith(color: AppColors.textMuted),
+                style: AppTypography.bodyMedium(context).copyWith(color: AppColors.textMuted),
                 textAlign: TextAlign.center,
               ),
             ],

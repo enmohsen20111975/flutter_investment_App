@@ -18,7 +18,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/client.dart';
+import '../core/news_utils.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../theme/typography.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/empty_state_widget.dart';
@@ -85,9 +87,9 @@ class MyBriefingScreen extends ConsumerWidget {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.quantumBg,
+        backgroundColor: context.palette.background,
         appBar: AppBar(
-          backgroundColor: AppColors.quantumBg,
+          backgroundColor: context.palette.background,
           elevation: 0,
           title: const Text('تنبيهات أسهمك'),
           actions: [
@@ -214,7 +216,7 @@ class _PortfolioSummarySection extends StatelessWidget {
           children: [
             Icon(Icons.wallet, size: 18, color: AppColors.primary),
             const SizedBox(width: 8),
-            Text('ملخص المحفظة', style: AppTypography.titleSmall),
+            Text('ملخص المحفظة', style: AppTypography.titleSmall(context)),
           ],
         ),
         const SizedBox(height: 8),
@@ -320,7 +322,7 @@ class _AlertsSection extends StatelessWidget {
                   color: total > 0 ? Color(0xFFB45309) : Colors.grey,
                 ),
                 const SizedBox(width: 8),
-                Text('تنبيهات تحتاج قرار', style: AppTypography.titleSmall),
+                Text('تنبيهات تحتاج قرار', style: AppTypography.titleSmall(context)),
               ],
             ),
             if (total > 0)
@@ -488,7 +490,7 @@ class _AlertCard extends StatelessWidget {
                   info.labelAr,
                   style: TextStyle(
                     fontSize: 9,
-                    color: Colors.white,
+                    color: context.palette.text,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -588,7 +590,7 @@ class _NewsSection extends ConsumerWidget {
           children: [
             Icon(Icons.article, size: 18, color: Colors.blue),
             const SizedBox(width: 8),
-            Text('آخر أخبار أسهمك', style: AppTypography.titleSmall),
+            Text('آخر أخبار أسهمك', style: AppTypography.titleSmall(context)),
           ],
         ),
         const SizedBox(height: 8),
@@ -607,7 +609,9 @@ class _NewsSection extends ConsumerWidget {
             style: TextStyle(fontSize: 11, color: Colors.grey),
           ),
           data: (news) {
-            if (news.isEmpty) {
+            // Apply deduplication
+            final dedupedNews = deduplicateNews(news);
+            if (dedupedNews.isEmpty) {
               return Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -622,7 +626,7 @@ class _NewsSection extends ConsumerWidget {
               );
             }
             return Column(
-              children: news
+              children: dedupedNews
                   .map((n) => _NewsCard(item: n as Map))
                   .toList(),
             );
@@ -644,6 +648,7 @@ class _NewsCard extends StatelessWidget {
     final source = item['source'] as String?;
     final importance = (item['importance'] as num?)?.toInt() ?? 0;
     final publishedAt = item['published_at'] as String? ?? item['fetched_at'] as String?;
+    final time = formatRelativeTimeArabic(publishedAt);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -702,15 +707,15 @@ class _NewsCard extends StatelessWidget {
                   source,
                   style: TextStyle(fontSize: 9, color: Colors.grey.shade500),
                 ),
-              if (source != null && publishedAt != null)
+              if (source != null && time.isNotEmpty)
                 Text(
                   ' • ',
                   style: TextStyle(fontSize: 9, color: Colors.grey.shade400),
                 ),
-              if (publishedAt != null)
+              if (time.isNotEmpty)
                 Flexible(
                   child: Text(
-                    _relativeTime(publishedAt),
+                    time,
                     style: TextStyle(fontSize: 9, color: Colors.grey.shade500),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -720,20 +725,6 @@ class _NewsCard extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  String _relativeTime(String dateString) {
-    try {
-      final date = DateTime.parse(dateString);
-      final diff = DateTime.now().difference(date);
-      if (diff.inMinutes < 1) return 'الآن';
-      if (diff.inMinutes < 60) return 'منذ ${diff.inMinutes} دقيقة';
-      if (diff.inHours < 24) return 'منذ ${diff.inHours} ساعة';
-      if (diff.inDays <= 10) return 'منذ ${diff.inDays} يوم';
-      return 'منذ فترة';
-    } catch (_) {
-      return '';
-    }
   }
 }
 

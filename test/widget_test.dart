@@ -9,7 +9,7 @@ void main() {
   testWidgets('App renders successfully', (WidgetTester tester) async {
     await tester.pumpWidget(
       const ProviderScope(
-        child: GLMInvestmentApp(initialRoute: '/auth', isDarkMode: false),
+        child: GLMInvestmentApp(initialRoute: '/auth'),
       ),
     );
     // Verify the app renders with the title

@@ -6,6 +6,7 @@
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../widgets/state_view.dart';
 import '../widgets/skeleton_loader.dart';
@@ -307,7 +308,7 @@ class _TradingChartScreenState extends State<TradingChartScreen>
               child: TradingViewAdvancedChart(
                 ticker: widget.ticker,
                 height: 440,
-                darkTheme: true,
+                darkTheme: context.isDark,
                 showHeader: false,
                 showTimeframes: true,
                 allowFullscreen: true,

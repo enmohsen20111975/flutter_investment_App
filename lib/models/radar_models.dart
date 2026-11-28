@@ -105,12 +105,23 @@ class OpportunityRadarResponse {
   final Map<String, int> counts;
   final List<RadarOpportunity> items;
 
+  /// Data provenance: `'lifecycle_api'` (real Opportunity Lifecycle record),
+  /// `'derived_from_radar'` (Maker Radar estimate) or `'unavailable'`.
+  final String source;
+
+  /// True ONLY when the data came from the real Opportunity Lifecycle API.
+  final bool lifecycleAvailable;
+
+  bool get isDerived => source == 'derived_from_radar';
+
   OpportunityRadarResponse({
     required this.success,
     required this.available,
     this.reason,
     required this.counts,
     required this.items,
+    this.source = 'unavailable',
+    this.lifecycleAvailable = false,
   });
 
   factory OpportunityRadarResponse.fromJson(Map<String, dynamic> json) {
@@ -127,12 +138,21 @@ class OpportunityRadarResponse {
             .map((e) => RadarOpportunity.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <RadarOpportunity>[];
+    final available = parseBool(json['available']) ?? itemsList.isNotEmpty;
+    final rawSource = json['source']?.toString().trim();
+    final source = (rawSource != null && rawSource.isNotEmpty)
+        ? rawSource
+        : (available ? 'lifecycle_api' : 'unavailable');
+    final lifecycleAvailable = parseBool(json['lifecycle_available']) ??
+        (source == 'lifecycle_api');
     return OpportunityRadarResponse(
       success: parseBool(json['success']) ?? true,
-      available: parseBool(json['available']) ?? itemsList.isNotEmpty,
+      available: available,
       reason: json['reason']?.toString(),
       counts: countsMap,
       items: itemsList,
+      source: source,
+      lifecycleAvailable: lifecycleAvailable,
     );
   }
 }

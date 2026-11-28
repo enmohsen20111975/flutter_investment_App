@@ -62,52 +62,6 @@ class Recommendation {
       );
 }
 
-// AI Recommendation (used in batch analysis responses)
-class AIRecommendation {
-  final String ticker;
-  final String action;
-  final double confidence;
-  final double? priceTarget;
-  final double? stopLoss;
-  final List<String> reasons;
-  final String technicalAnalysis;
-  final String fundamentalAnalysis;
-  final String newsImpact;
-  final String riskLevel;
-  final String timeHorizon;
-  final String timestamp;
-  
-  AIRecommendation({
-    required this.ticker,
-    required this.action,
-    required this.confidence,
-    this.priceTarget,
-    this.stopLoss,
-    required this.reasons,
-    required this.technicalAnalysis,
-    required this.fundamentalAnalysis,
-    required this.newsImpact,
-    required this.riskLevel,
-    required this.timeHorizon,
-    required this.timestamp
-  });
-  
-  factory AIRecommendation.fromJson(Map<String, dynamic> json) => AIRecommendation(
-        ticker: json['ticker'] ?? '',
-        action: json['action'] ?? '',
-        confidence: parseDouble(json['confidence']) ?? 0,
-        priceTarget: parseDouble(json['price_target']),
-        stopLoss: parseDouble(json['stop_loss']),
-        reasons: parseStringList(json['reasons']),
-        technicalAnalysis: json['technical_analysis'] ?? '',
-        fundamentalAnalysis: json['fundamental_analysis'] ?? '',
-        newsImpact: json['news_impact'] ?? '',
-        riskLevel: json['risk_level'] ?? '',
-        timeHorizon: json['time_horizon'] ?? '',
-        timestamp: json['timestamp'] ?? '',
-      );
-}
-
 // Expert Recommendation
 class ExpertRecommendation {
   final String? id;

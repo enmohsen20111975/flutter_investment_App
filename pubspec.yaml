@@ -1,6 +1,6 @@
 name: investment_assistant
 description: مساعد الاستثمار - Investment Assistant Mobile App
-version: 3.1.0+45
+version: 3.1.1+46
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -10,9 +10,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-
-  # Navigation
-  go_router: ^14.0.0
 
   # State Management
   flutter_riverpod: ^2.5.0
@@ -30,13 +27,6 @@ dependencies:
   path: ^1.8.3
 
   # UI & Animations
-  flutter_animate: ^4.5.0
-  lottie: ^3.1.2
-  confetti: ^0.7.0
-  flutter_staggered_animations: ^1.1.0
-  animated_text_kit: ^4.2.2
-  flutter_bounce: ^1.1.0
-  animated_bottom_navigation_bar: ^1.3.3
 
   # Charts
   fl_chart: ^0.68.0
@@ -45,17 +35,12 @@ dependencies:
   # Utils
   intl: ^0.20.2
   url_launcher: ^6.2.0
-  connectivity_plus: ^7.1.1
   # Version checking
   package_info_plus: ^8.0.0
   # Notifications
   flutter_local_notifications: ^21.0.0
-  timezone: ^0.11.0
   # Theme management
-  flutter_switch: ^0.3.2
-  provider: ^6.1.5+1
   shimmer: ^3.0.0
-  cached_network_image: ^3.4.1
   share_plus: ^12.0.2
 
 dev_dependencies:

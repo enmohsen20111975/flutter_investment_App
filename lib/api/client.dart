@@ -12,8 +12,8 @@ import 'local_database.dart';
 import '../models/types.dart';
 import '../models/radar_models.dart';
 import '../models/intelligence_models.dart';
+import '../core/news_utils.dart';
 import 'cache_manager.dart';
-import '../services/subscription_service.dart';
 import '../services/request_throttle_service.dart';
 
 class GLMApiClient {
@@ -26,9 +26,55 @@ class GLMApiClient {
   late final Dio _dio;
   String _baseUrl = 'https://invist.m2y.net';
   String? _authToken;
+  bool _isHandlingUnauthorized = false;
+  VoidCallback? onUnauthorized;
 
   late final Dio _aiDio; // Separate Dio instance for AI/long requests
   late final Dio _chartDio; // Separate Dio instance for chart data
+
+  InterceptorsWrapper _createAuthInterceptor(String clientTag) {
+    return InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (_authToken != null && _authToken!.isNotEmpty) {
+          options.headers['Authorization'] = 'Bearer $_authToken';
+        }
+        return handler.next(options);
+      },
+      onResponse: (response, handler) async {
+        if (response.statusCode == 401) {
+          await _handleUnauthorized(clientTag);
+        }
+        return handler.next(response);
+      },
+      onError: (error, handler) async {
+        if (error.response?.statusCode == 401) {
+          await _handleUnauthorized(clientTag);
+        }
+        debugPrint(
+            '[$clientTag Error] ${error.response?.statusCode} - ${error.message}');
+        return handler.next(error);
+      },
+    );
+  }
+
+  Future<void> _handleUnauthorized(String clientTag) async {
+    if (_isHandlingUnauthorized || _authToken == null) return;
+
+    _isHandlingUnauthorized = true;
+    try {
+      await clearAuth();
+      debugPrint('[$clientTag] Token expired (401) — cleared');
+      try {
+        onUnauthorized?.call();
+      } catch (error) {
+        debugPrint('[$clientTag] Unauthorized callback failed: $error');
+      }
+    } catch (error) {
+      debugPrint('[$clientTag] Failed to clear auth after 401: $error');
+    } finally {
+      _isHandlingUnauthorized = false;
+    }
+  }
 
   void _initDio() {
     // Default Dio - standard requests
@@ -37,36 +83,7 @@ class GLMApiClient {
       connectTimeout: const Duration(seconds: 25),
       receiveTimeout: const Duration(seconds: 45),
     ));
-    _dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) {
-        if (_authToken != null) {
-          options.headers['Authorization'] = 'Bearer $_authToken';
-        }
-        return handler.next(options);
-      },
-      onResponse: (response, handler) async {
-        if (response.statusCode == 401) {
-          _authToken = null;
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.remove('auth_token');
-          debugPrint('[API] Token expired (401) — cleared');
-        }
-        return handler.next(response);
-      },
-      onError: (error, handler) async {
-        if (error.response?.statusCode == 401 && _authToken != null) {
-          _authToken = null;
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.remove('auth_token');
-          } catch (_) {}
-          debugPrint('[API] Token expired (401 in onError) — cleared');
-        }
-        debugPrint(
-            '[API Error] ${error.response?.statusCode} - ${error.message}');
-        return handler.next(error);
-      },
-    ));
+    _dio.interceptors.add(_createAuthInterceptor('API'));
 
     // AI Dio - for long-running AI requests (120s timeout)
     _aiDio = Dio(BaseOptions(
@@ -74,19 +91,7 @@ class GLMApiClient {
       connectTimeout: const Duration(seconds: 30),
       receiveTimeout: const Duration(seconds: 120),
     ));
-    _aiDio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) {
-        if (_authToken != null) {
-          options.headers['Authorization'] = 'Bearer $_authToken';
-        }
-        return handler.next(options);
-      },
-      onError: (error, handler) {
-        debugPrint(
-            '[API AI Error] ${error.response?.statusCode} - ${error.message}');
-        return handler.next(error);
-      },
-    ));
+    _aiDio.interceptors.add(_createAuthInterceptor('API AI'));
 
     // Chart Dio - for chart data
     _chartDio = Dio(BaseOptions(
@@ -94,19 +99,7 @@ class GLMApiClient {
       connectTimeout: const Duration(seconds: 25),
       receiveTimeout: const Duration(seconds: 35),
     ));
-    _chartDio.interceptors.add(InterceptorsWrapper(
-      onRequest: (options, handler) {
-        if (_authToken != null) {
-          options.headers['Authorization'] = 'Bearer $_authToken';
-        }
-        return handler.next(options);
-      },
-      onError: (error, handler) {
-        debugPrint(
-            '[API Chart Error] ${error.response?.statusCode} - ${error.message}');
-        return handler.next(error);
-      },
-    ));
+    _chartDio.interceptors.add(_createAuthInterceptor('API Chart'));
   }
 
   Dio get aiDio => _aiDio;
@@ -335,7 +328,8 @@ class GLMApiClient {
   // ============================================================================
   Future<MarketOverview> getMarketOverview([String? market]) async {
     // FIX (NAV-FIX-2): default لـ 'EGX' لو market = null (منع إرسال null للسيرفر)
-    final String effectiveMarket = (market != null && market.isNotEmpty) ? market : 'EGX';
+    final String effectiveMarket =
+        (market != null && market.isNotEmpty) ? market : 'EGX';
     final String cacheKey = 'market_overview_$effectiveMarket';
     return ApiCacheManager.instance.fetch<MarketOverview>(
       key: cacheKey,
@@ -344,7 +338,7 @@ class GLMApiClient {
           debugPrint('[API] Fetching market overview for $effectiveMarket...');
           final response =
               await _dio.get('/api/market/overview', queryParameters: {
-            'market': effectiveMarket,  // دايماً تبعت market (مش null)
+            'market': effectiveMarket, // دايماً تبعت market (مش null)
           });
           debugPrint('[API] Market overview response: ${response.data.keys}');
           return MarketOverview.fromJson(response.data);
@@ -360,44 +354,6 @@ class GLMApiClient {
         }
       },
       ttl: ApiCacheManager.marketTtl,
-    );
-  }
-
-  
-
-
-  Future<Map<String, dynamic>> getMarketInvesting([String? market]) async {
-    final String cacheKey =
-        market != null ? 'market_investing_$market' : 'market_investing';
-    return ApiCacheManager.instance.fetch<Map<String, dynamic>>(
-      key: cacheKey,
-      fetcher: () async {
-        try {
-          final response =
-              await _dio.get('/api/market/investing', queryParameters: {
-            'market': market ?? 'EGX',
-          });
-          return response.data;
-        } catch (e) {
-          debugPrint('[API] getMarketInvesting failed: $e');
-          return {};
-        }
-      },
-      ttl: ApiCacheManager.marketTtl,
-    );
-  }
-
-  Future<Map<String, dynamic>> getMarketAiInsights() async {
-    return _cachedMap(
-      key: 'market_ai_insights',
-      fetcher: () async {
-        final response =
-            await _dio.get('/api/market/recommendations/ai-insights');
-        return response.data is Map<String, dynamic>
-            ? response.data
-            : Map<String, dynamic>.from(response.data as Map);
-      },
-      fallback: (_) => <String, dynamic>{},
     );
   }
 
@@ -547,11 +503,6 @@ class GLMApiClient {
   // ============================================================================
   // MOBILE Portfolio API (CORRECT endpoints for mobile)
   // ============================================================================
-  Future<PortfolioResponse> getPortfolio() async {
-    // Fallback to mobile endpoint with old method name for compatibility
-    return getMobilePortfolio();
-  }
-
   Future<PortfolioResponse> getMobilePortfolio() async {
     if (_authToken == null || _authToken!.isEmpty) {
       return PortfolioResponse(
@@ -655,10 +606,6 @@ class GLMApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> removeFromPortfolio(String id) async {
-    return removeMobilePortfolio(id);
-  }
-
   Future<Map<String, dynamic>> removeMobilePortfolio(String id) async {
     try {
       final response = await _dio
@@ -673,42 +620,9 @@ class GLMApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> getPortfolioIntelligence() async {
-    try {
-      final response = await _dio.get('/api/mobile/portfolio/intelligence');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getPortfolioIntelligence failed: $e');
-      return {};
-    }
-  }
-
   // ============================================================================
   // Watchlist API
   // ============================================================================
-  Future<WatchlistResponse> getWatchlist() async {
-    return ApiCacheManager.instance.fetch<WatchlistResponse>(
-      key: 'watchlist_data',
-      fetcher: () async {
-        try {
-          debugPrint('[API Watchlist] Fetching...');
-          final response = await _dio.get('/api/watchlist');
-          final data = response.data is Map<String, dynamic>
-              ? response.data
-              : Map<String, dynamic>.from(response.data as Map);
-          debugPrint('[API Watchlist] Response keys: ${data.keys.toList()}');
-          final result = WatchlistResponse.fromJson(data);
-          debugPrint('[API Watchlist] Parsed items: ${result.items.length}');
-          return result;
-        } catch (e) {
-          debugPrint('[API] getWatchlist failed: $e');
-          return WatchlistResponse(success: false, items: [], total: 0);
-        }
-      },
-      ttl: const Duration(minutes: 2),
-    );
-  }
-
   Future<WatchlistResponse> getWatchlistEnhanced() async {
     return ApiCacheManager.instance.fetch<WatchlistResponse>(
       key: 'watchlist_enhanced',
@@ -852,9 +766,11 @@ class GLMApiClient {
 
   Future<List<dynamic>> getLatestNews({String? market}) async {
     try {
-      final response = await _dio.get('/api/news/latest', queryParameters: market != null ? {'market': market} : null);
+      final response = await _dio.get('/api/news/latest',
+          queryParameters: market != null ? {'market': market} : null);
       final raw = response.data;
-      return raw is List ? raw : (raw['news'] as List? ?? []);
+      final list = raw is List ? raw : (raw['news'] as List? ?? []);
+      return deduplicateNews(list);
     } catch (e) {
       debugPrint('[API] getLatestNews failed: $e');
       return <Map<String, dynamic>>[];
@@ -864,23 +780,6 @@ class GLMApiClient {
   // ============================================================================
   // Metals API (Gold/Silver)
   // ============================================================================
-  Future<List<dynamic>> getGoldPrices() async {
-    return _cachedList(
-      key: 'gold_prices',
-      fetcher: () async {
-        final response = await _dio.get('/api/market/gold');
-        final data = response.data;
-        if (data is Map<String, dynamic>) {
-          final goldPrices = data['gold_prices'];
-          if (goldPrices is Map) return [goldPrices];
-          return [data];
-        }
-        return data is List ? data : <dynamic>[];
-      },
-      fallback: (_) => <dynamic>[],
-    );
-  }
-
   Future<List<dynamic>> getCurrencyList() async {
     return _cachedList(
       key: 'currency_list',
@@ -896,7 +795,8 @@ class GLMApiClient {
             final map = response.data as Map;
             if (map['rates'] is List) return map['rates'] as List<dynamic>;
             if (map['data'] is List) return map['data'] as List<dynamic>;
-            if (map['currencies'] is List) return map['currencies'] as List<dynamic>;
+            if (map['currencies'] is List)
+              return map['currencies'] as List<dynamic>;
             if (map['currencies'] is Map) {
               final currMap = map['currencies'] as Map;
               final list = <dynamic>[];
@@ -928,7 +828,8 @@ class GLMApiClient {
   // ============================================================================
   // EGX Investors API (Foreign, Arab, Egyptian Flows)
   // ============================================================================
-  Future<Map<String, dynamic>> getEgxInvestors({bool latest = true, int days = 30}) async {
+  Future<Map<String, dynamic>> getEgxInvestors(
+      {bool latest = true, int days = 30}) async {
     return _cachedMap(
       key: 'egx_investors_${latest ? "latest" : "days_$days"}',
       ttl: ApiCacheManager.marketTtl,
@@ -954,127 +855,8 @@ class GLMApiClient {
   }
 
   // ============================================================================
-  // Zakat API
-  // ============================================================================
-  Future<Map<String, dynamic>> calculateZakat(Map<String, dynamic> data) async {
-    try {
-      final response = await _dio.post('/api/zakat/calculate', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] calculateZakat failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Sharia API — Task 28-A Fix 9 (mirrors src/app/api/sharia/route.ts +
-  // src/app/api/sharia/purification/route.ts on the website).
-  // Reads data_engine.db (sharia_metrics + sharia_source_status +
-  // sharia_purification_rates tables — populated weekly by
-  // data_engine/scrapers/sharia_compliance_scraper.py per crontab.txt #25).
-  // ============================================================================
-
-  /// GET /api/sharia — list of EGX stocks with sharia compliance metrics.
-  ///
-  /// Query params (all optional):
-  ///   ?symbol=ABUK        single-ticker detail (sources + purification_rates)
-  ///   ?search=بنك         search by symbol or name_ar
-  ///   ?consensus=true     only halal-consensus stocks (≥6 of 8 sources)
-  ///   ?method=S&P         filter by purification method key
-  ///   ?source=musaffa     filter by source key
-  ///   ?review=true        only stocks needing manual review
-  ///   ?limit=100&offset=0
-  ///
-  /// Returns:
-  ///   {success, source, primary_method, consensus_min, filters, stats,
-  ///    sources, alias_map:{totals,review_queue}, total, count, offset,
-  ///    limit, rows:[{symbol, name_ar, category_ar, market,
-  ///                  sp_haram_earning_pct, compliant_sources_count,
-  ///                  is_halal_consensus, purification_rate,
-  ///                  compliant_sources, ...}], generated_at}
-  ///
-  /// For single-ticker detail (?symbol=X), returns:
-  ///   {success, symbol, metric, sources:[ShariaSourceRow...],
-  ///    purification_rates:[ShariaPurificationRate...], price, generated_at}
-  Future<Map<String, dynamic>> getShariaList({
-    String? symbol,
-    String? search,
-    bool consensus = false,
-    String? method,
-    String? source,
-    bool review = false,
-    int limit = 100,
-    int offset = 0,
-  }) async {
-    try {
-      final qp = <String, dynamic>{
-        if (symbol != null && symbol.isNotEmpty) 'symbol': symbol.toUpperCase(),
-        if (search != null && search.isNotEmpty) 'search': search,
-        if (consensus) 'consensus': 'true',
-        if (method != null && method.isNotEmpty) 'method': method,
-        if (source != null && source.isNotEmpty) 'source': source,
-        if (review) 'review': 'true',
-        'limit': limit,
-        'offset': offset,
-      };
-      final response = await _dio.get('/api/sharia', queryParameters: qp);
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getShariaList failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/sharia?symbol=X — single-ticker sharia detail.
-  /// Convenience wrapper around getShariaList(symbol: X) — returns the
-  /// detail envelope directly (or null on miss/empty body).
-  Future<Map<String, dynamic>?> getShariaDetail(String ticker) async {
-    final resp = await getShariaList(symbol: ticker, limit: 1);
-    if (resp['success'] == true && resp['symbol'] != null) {
-      return resp;
-    }
-    return null;
-  }
-
-  /// POST /api/sharia/purification — حاسبة تطهير الأرباح (Tazkiyah).
-  ///
-  /// Body shapes (mutually exclusive):
-  ///   {symbol: 'ABUK', quantity: 500, buy_price: 72, sell_price: 90}
-  ///   {user_id: '<id>'}              — portfolio purification (reads holdings)
-  ///   {user_id, include_capital_gain: true}
-  ///
-  /// Returns:
-  ///   {success, primary_method:'S&P',
-  ///    engine:'vps-service/portfolio/purification_calculator.py',
-  ///    ...payload from python calculator (purification_amount, rates, etc.)}
-  ///
-  /// Errors:
-  ///   503 calculator_missing  — purification_calculator.py not found.
-  ///   400 invalid_request     — body missing required fields.
-  ///   500 calculator_failed    — python script crashed.
-  Future<Map<String, dynamic>> calculatePurification(
-      Map<String, dynamic> params) async {
-    try {
-      final response =
-          await _dio.post('/api/sharia/purification', data: params);
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] calculatePurification failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  // ============================================================================
   // MOBILE Recommendations API (CORRECT endpoints)
   // ============================================================================
-  Future<List<dynamic>> getRecommendations() async {
-    return getMobileRecommendations();
-  }
-
   Future<List<dynamic>> getMobileRecommendations(
       {String? persona, String? market}) async {
     final cacheKey =
@@ -1180,9 +962,14 @@ class GLMApiClient {
     }
   }
 
-  Future<List<dynamic>> getSubscriptionPlansV2() async {
+  Future<List<dynamic>> getSubscriptionPlansV2({String? market}) async {
     try {
-      final response = await _dio.get('/api/subscription/plans');
+      final prefs = await SharedPreferences.getInstance();
+      final activeMarket = market ?? prefs.getString('active_market') ?? 'egx';
+      final response =
+          await _dio.get('/api/subscription/plans', queryParameters: {
+        'market': activeMarket.toLowerCase(),
+      });
       return response.data is List
           ? response.data
           : (response.data['plans'] ?? []);
@@ -1224,41 +1011,6 @@ class GLMApiClient {
       debugPrint('[API] startTrial failed: $e');
       return {};
     }
-  }
-
-  Future<FeatureAccessResult> checkSubscriptionAccess(String feature) async {
-    try {
-      final response = await _dio.post('/api/subscription/check-access', data: {
-        'feature': feature,
-      });
-      return FeatureAccessResult.fromJson(response.data);
-    } catch (e) {
-      debugPrint('[API] checkSubscriptionAccess failed: $e');
-      return FeatureAccessResult(
-        feature: feature,
-        hasAccess: false,
-        reason: 'Failed to check access',
-        reasonEn: 'Failed to check access',
-        tier: 'free',
-      );
-    }
-  }
-
-  // ============================================================================
-  // Local Database API (for fallback)
-  // ============================================================================
-  Future<List<Map<String, dynamic>>> getLocalStocks(
-      {String search = ''}) async {
-    return await LocalDatabase.instance.queryStocks(search: search);
-  }
-
-  Future<Map<String, dynamic>?> getLocalStockDetail(String ticker) async {
-    return await LocalDatabase.instance.getStockDetail(ticker);
-  }
-
-  Future<List<Map<String, dynamic>>> getLocalStockHistory(String ticker,
-      {int days = 30}) async {
-    return await LocalDatabase.instance.getStockHistory(ticker, days: days);
   }
 
   // ============================================================================
@@ -1322,8 +1074,8 @@ class GLMApiClient {
       key: 'stock_professional_analysis_$ticker',
       ttl: ApiCacheManager.defaultTtl,
       fetcher: () async {
-        final response =
-            await _dio.get('/api/stocks/$ticker/unified'); // Task FLUTTER-INTEGRATION: redirect to canonical unified (professional-analysis is 410 Gone)
+        final response = await _dio.get(
+            '/api/stocks/$ticker/unified'); // Task FLUTTER-INTEGRATION: redirect to canonical unified (professional-analysis is 410 Gone)
         return response.data is Map<String, dynamic>
             ? response.data
             : Map<String, dynamic>.from(response.data as Map);
@@ -1332,15 +1084,26 @@ class GLMApiClient {
     );
   }
 
-  Future<dynamic> getStockNews(String ticker) async {
-    return _cachedValue<dynamic>(
+  Future<List<dynamic>> getStockNews(String ticker) async {
+    return _cachedValue<List<dynamic>>(
       key: 'stock_news_$ticker',
       ttl: ApiCacheManager.defaultTtl,
       fetcher: () async {
         final response = await _dio.get('/api/stocks/$ticker/news');
-        return response.data;
+        final raw = response.data;
+        List<dynamic> list = [];
+        if (raw is List) {
+          list = raw;
+        } else if (raw is Map) {
+          list = raw['news'] ??
+              raw['data'] ??
+              raw['articles'] ??
+              raw['items'] ??
+              [];
+        }
+        return deduplicateNews(list);
       },
-      fallback: (_) => null,
+      fallback: (_) => <dynamic>[],
     );
   }
 
@@ -1412,7 +1175,8 @@ class GLMApiClient {
           : <String, dynamic>{};
       if (raw['ohlcv'] == null && raw['prices'] is List) {
         final prices = raw['prices'] as List;
-        raw['ohlcv'] = prices.whereType<List>().where((p) => p.length >= 2).map((p) {
+        raw['ohlcv'] =
+            prices.whereType<List>().where((p) => p.length >= 2).map((p) {
           final ts = p[0];
           final price = (p[1] as num).toDouble();
           return <String, dynamic>{
@@ -1452,23 +1216,6 @@ class GLMApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> getBatchAnalysis() async {
-    try {
-      // FIX: /api/ai/batch-analysis → 404, use /api/v2/live-analysis instead
-      final response = await _dio.get('/api/v2/live-analysis');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getBatchAnalysis failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getPredictions() async {
-    return getMobilePredictions();
-  }
-
   Future<List<dynamic>> getMobilePredictions({
     int? limit,
     String? status,
@@ -1486,7 +1233,8 @@ class GLMApiClient {
         if (limit != null) queryParams['limit'] = limit;
         if (status != null) queryParams['status'] = status;
         if (market != null && market.isNotEmpty) queryParams['market'] = market;
-        if (persona != null && persona.isNotEmpty) queryParams['persona'] = persona;
+        if (persona != null && persona.isNotEmpty)
+          queryParams['persona'] = persona;
         if (track != null && track.isNotEmpty) queryParams['track'] = track;
         final response = await _aiDio.get(
           '/api/mobile/predictions',
@@ -1538,28 +1286,6 @@ class GLMApiClient {
         return all.take(count).toList();
       },
       fallback: (_) => <dynamic>[],
-    );
-  }
-
-  Future<Map<String, dynamic>> getPredictionPerformance(
-      {String? month, String? market}) async {
-    return _cachedMap(
-      key: 'prediction_performance_${month ?? 'all'}_${market ?? 'all'}',
-      ttl: ApiCacheManager.defaultTtl,
-      fetcher: () async {
-        final queryParams = <String, dynamic>{
-          if (month != null) 'month': month,
-          'market': market ?? 'EGX',
-        };
-        final response = await _aiDio.get(
-          '/api/predictions/performance',
-          queryParameters: queryParams,
-        );
-        return response.data is Map<String, dynamic>
-            ? response.data
-            : Map<String, dynamic>.from(response.data as Map);
-      },
-      fallback: (_) => <String, dynamic>{},
     );
   }
 
@@ -1630,16 +1356,6 @@ class GLMApiClient {
   // ============================================================================
   // Subscription Screen Methods
   // ============================================================================
-  Future<List<dynamic>> getSubscriptionPlans() async {
-    try {
-      final response = await _dio.get('/api/subscription/plans');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getSubscriptionPlans failed: $e');
-      return [];
-    }
-  }
-
   Future<void> logout() async {
     try {
       await _dio.post('/api/auth/logout');
@@ -1696,7 +1412,8 @@ class GLMApiClient {
           : Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (e) {
       // 404 / network error / timeout — NO forced update fallback
-      debugPrint('[API] getMinAppVersion failed: ${e.type} ${e.response?.statusCode}');
+      debugPrint(
+          '[API] getMinAppVersion failed: ${e.type} ${e.response?.statusCode}');
       return {
         'min_version': '0.0.0',
         'message_ar': '',
@@ -1880,59 +1597,6 @@ class GLMApiClient {
     }
   }
 
-  Future<Map<String, dynamic>> getBacktestingResults({
-    String? action,
-    String? persona,
-    int? year,
-    int? month,
-    int? weeks,
-  }) async {
-    try {
-      final response = await _dio.get('/api/backtesting', queryParameters: {
-        if (action != null) 'action': action,
-        if (persona != null) 'persona': persona,
-        if (year != null) 'year': year,
-        if (month != null) 'month': month,
-        if (weeks != null) 'weeks': weeks,
-      });
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getBacktestingResults failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> runUnifiedBacktest(
-      Map<String, dynamic> data) async {
-    try {
-      final response = await _dio.post('/api/backtesting/unified', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] runUnifiedBacktest failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> runKimiBacktest() async {
-    try {
-      final response = await _dio.get('/api/kimi/backtest/run');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] runKimiBacktest failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> runWalkForward() async {
-    try {
-      final response = await _dio.get('/api/walk-forward/run');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] runWalkForward failed: $e');
-      return {};
-    }
-  }
-
   // ============================================================================
   // Learning & AI Self-Learning APIs
   // ============================================================================
@@ -1943,26 +1607,6 @@ class GLMApiClient {
       return response.data;
     } catch (e) {
       debugPrint('[API] getUnifiedLearningStatus failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> runIterativeLearning() async {
-    try {
-      final response = await _dio.post('/api/unified-learning/iterative');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] runIterativeLearning failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> runIntelligentLearning() async {
-    try {
-      final response = await _dio.post('/api/unified-learning/intelligent');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] runIntelligentLearning failed: $e');
       return {};
     }
   }
@@ -2093,7 +1737,9 @@ class GLMApiClient {
               final karatsList = <Map<String, dynamic>>[];
               egMap.forEach((k, v) {
                 final kStr = k.toString();
-                final pNum = (v is num) ? v.toDouble() : double.tryParse(v.toString()) ?? 0.0;
+                final pNum = (v is num)
+                    ? v.toDouble()
+                    : double.tryParse(v.toString()) ?? 0.0;
                 karatsList.add({
                   'name_ar': kStr,
                   'karat': kStr.replaceAll(RegExp(r'[^0-9]'), ''),
@@ -2111,7 +1757,8 @@ class GLMApiClient {
           }
           // Normalize karats list
           if (result['gold_prices'] == null) {
-            if (result['prices'] is Map && (result['prices'] as Map)['karats'] is List) {
+            if (result['prices'] is Map &&
+                (result['prices'] as Map)['karats'] is List) {
               result['gold_prices'] = (result['prices'] as Map)['karats'];
             } else if (result['prices'] is List) {
               result['gold_prices'] = result['prices'];
@@ -2135,7 +1782,8 @@ class GLMApiClient {
           if (result['gold_prices'] is List) {
             for (final item in result['gold_prices'] as List) {
               if (item is Map) {
-                final k = item['key']?.toString() ?? item['karat']?.toString() ?? '';
+                final k =
+                    item['key']?.toString() ?? item['karat']?.toString() ?? '';
                 final p = item['price_per_gram'] ?? item['price'];
                 if (k.contains('21')) result['21k'] ??= p;
                 if (k.contains('24')) result['24k'] ??= p;
@@ -2436,7 +2084,8 @@ class GLMApiClient {
       if (news is List && news.isNotEmpty) return news;
       return await getLatestNews();
     } catch (e) {
-      debugPrint('[API] getMobileNews failed (falling back to getLatestNews): $e');
+      debugPrint(
+          '[API] getMobileNews failed (falling back to getLatestNews): $e');
       return await getLatestNews();
     }
   }
@@ -2552,265 +2201,8 @@ class GLMApiClient {
   }
 
   // ============================================================================
-  // MOBILE Zakat API
-  // ============================================================================
-  Future<Map<String, dynamic>> getMobileZakat(
-      Map<String, dynamic> params) async {
-    try {
-      final response =
-          await _dio.post('/api/zakat/calculate', data: params);
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : Map<String, dynamic>.from(response.data as Map);
-    } catch (e) {
-      debugPrint('[API] getMobileZakat failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Watchlist Intelligence API
-  // ============================================================================
-  Future<Map<String, dynamic>> getWatchlistIntelligence() async {
-    try {
-      final response = await _dio.get('/api/mobile/watchlist/intelligence');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getWatchlistIntelligence failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Crypto Recommendations API
-  // ============================================================================
-  Future<List<dynamic>> getCryptoRecommendations(
-      {int limit = 10, String? risk}) async {
-    try {
-      final response =
-          await _dio.get('/api/crypto/recommendations', queryParameters: {
-        'limit': limit,
-        if (risk != null) 'risk': risk,
-      });
-      if (response.data is List) return response.data;
-      return response.data['recommendations'] ?? response.data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getCryptoRecommendations failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
-  // Finance Asset APIs
-  // ============================================================================
-  Future<List<dynamic>> getFinanceAssets() async {
-    try {
-      final response = await _dio.get('/api/finance/assets');
-      return response.data is List
-          ? response.data
-          : (response.data['assets'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getFinanceAssets failed: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> addFinanceAsset(
-      Map<String, dynamic> data) async {
-    try {
-      final response = await _dio.post('/api/finance/assets', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] addFinanceAsset failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> deleteFinanceAsset(String id) async {
-    try {
-      final response = await _dio.delete('/api/finance/assets/$id');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] deleteFinanceAsset failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Risk Management APIs
-  // ============================================================================
-  Future<Map<String, dynamic>> getRiskDecisionTable() async {
-    try {
-      final response = await _dio.get('/api/risk/decision-table');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getRiskDecisionTable failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getRiskStockTypes() async {
-    try {
-      final response = await _dio.get('/api/risk/stock-types');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getRiskStockTypes failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Data Engine APIs
-  // ============================================================================
-  Future<Map<String, dynamic>> getDataEngineHealth() async {
-    try {
-      final response = await _dio.get('/api/data-engine/health');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getDataEngineHealth failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getDataEngineStocks() async {
-    try {
-      final response = await _dio.get('/api/data-engine/stocks');
-      return response.data is List
-          ? response.data
-          : (response.data['stocks'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getDataEngineStocks failed: $e');
-      return [];
-    }
-  }
-
-  Future<List<dynamic>> getDataEngineMetals() async {
-    try {
-      final response = await _dio.get('/api/data-engine/metals');
-      return response.data is List
-          ? response.data
-          : (response.data['metals'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getDataEngineMetals failed: $e');
-      return [];
-    }
-  }
-
-  Future<List<dynamic>> getDataEngineCrypto() async {
-    try {
-      final response = await _dio.get('/api/data-engine/crypto');
-      return response.data is List
-          ? response.data
-          : (response.data['crypto'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getDataEngineCrypto failed: $e');
-      return [];
-    }
-  }
-
-  Future<List<dynamic>> getDataEngineForex() async {
-    try {
-      final response = await _dio.get('/api/data-engine/forex');
-      return response.data is List
-          ? response.data
-          : (response.data['forex'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getDataEngineForex failed: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> getDataEngineStatus() async {
-    try {
-      final response = await _dio.get('/api/data-engine/status');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getDataEngineStatus failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Multi-Market Sync APIs
-  // ============================================================================
-  Future<Map<String, dynamic>> syncMultiMarkets() async {
-    try {
-      final response = await _dio.get('/api/multi-market/sync');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] syncMultiMarkets failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getMarketConnections() async {
-    try {
-      final response = await _dio.get('/api/market/connections');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getMarketConnections failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getMarketIncrementalSync() async {
-    try {
-      final response = await _dio.post('/api/market/incremental-sync');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getMarketIncrementalSync failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> syncMarketLive() async {
-    try {
-      final response = await _dio.post('/api/market/sync-live');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] syncMarketLive failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> syncMarket() async {
-    try {
-      final response = await _dio.post('/api/market/sync');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] syncMarket failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Unified Stocks API
-  // ============================================================================
-  Future<List<dynamic>> getUnifiedStocks() async {
-    try {
-      final response = await _dio.get('/api/unified-stocks');
-      return response.data is List
-          ? response.data
-          : (response.data['stocks'] ?? []);
-    } catch (e) {
-      debugPrint('[API] getUnifiedStocks failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
   // Confluence / Persona APIs
   // ============================================================================
-  Future<Map<String, dynamic>> getConfluenceAnalyze(String ticker) async {
-    try {
-      final response = await _dio.get('/api/confluence/analyze/$ticker');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getConfluenceAnalyze failed: $e');
-      return {};
-    }
-  }
-
   Future<Map<String, dynamic>> getConfluenceMarketScan(
       {String? market, String? persona}) async {
     try {
@@ -2822,232 +2214,6 @@ class GLMApiClient {
       return response.data;
     } catch (e) {
       debugPrint('[API] getConfluenceMarketScan failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getPersonaAnalyze(String ticker) async {
-    try {
-      final response = await _dio.get('/api/persona/analyze/$ticker');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getPersonaAnalyze failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getScannerQuick(
-      {String? market, int limit = 20}) async {
-    try {
-      // FIX: /api/scanner/quick doesn't exist — use /api/v2/recommend instead
-      // (same pattern as the fix at line 1575 for getScannerRecommendations)
-      final response = await _dio.get('/api/v2/recommend', queryParameters: {
-        'market': market ?? 'EGX',
-        'limit': limit,
-      });
-      if (response.data is List) return response.data;
-      final data = response.data is Map<String, dynamic>
-          ? response.data
-          : Map<String, dynamic>.from(response.data as Map);
-      return data['recommendations'] ?? data['results'] ?? data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getScannerQuick failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
-  // Payment APIs
-  // ============================================================================
-  Future<Map<String, dynamic>> createSubscriptionCheckout(
-      Map<String, dynamic> data) async {
-    try {
-      final response =
-          await _dio.post('/api/subscription/checkout', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] createSubscriptionCheckout failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> verifyPayment(Map<String, dynamic> data) async {
-    try {
-      final response = await _dio.post('/api/subscription/verify', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] verifyPayment failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getSubscriptionStatus() async {
-    try {
-      final response = await _dio.get('/api/subscription/status');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getSubscriptionStatus failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Crypto Backtesting & Simulation APIs
-  // ============================================================================
-  Future<Map<String, dynamic>> getCryptoBacktesting(
-      {String? coinId, int? days}) async {
-    try {
-      final queryParams = <String, dynamic>{};
-      if (coinId != null) queryParams['coin_id'] = coinId;
-      if (days != null) queryParams['days'] = days;
-      // FIX: endpoint is /api/crypto-backtesting (top-level hyphenated),
-      // NOT /api/crypto/backtesting (nested)
-      final response = await _dio.get('/api/crypto-backtesting',
-          queryParameters: queryParams);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getCryptoBacktesting failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> simulateCryptoTrade(
-      Map<String, dynamic> data) async {
-    try {
-      final response = await _dio.post('/api/crypto/simulation', data: data);
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] simulateCryptoTrade failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getCryptoPortfolio() async {
-    try {
-      final response = await _dio.get('/api/crypto/portfolio');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getCryptoPortfolio failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getCryptoStats() async {
-    try {
-      final response = await _dio.get('/api/crypto/stats');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getCryptoStats failed: $e');
-      return {};
-    }
-  }
-
-  Future<Map<String, dynamic>> getCryptoStatus() async {
-    try {
-      final response = await _dio.get('/api/crypto/status');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getCryptoStatus failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // Mobile Crypto APIs
-  // ============================================================================
-  Future<List<dynamic>> getMobileCrypto() async {
-    try {
-      final response = await _dio.get('/api/mobile/crypto');
-      if (response.data is List) return response.data;
-      return response.data['crypto'] ?? response.data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getMobileCrypto failed: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> getMobileCryptoDetail(String coinId) async {
-    try {
-      final response = await _dio.get('/api/mobile/crypto/$coinId');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoDetail failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getMobileCryptoRecommendations(
-      {int limit = 10, String? risk}) async {
-    try {
-      final response = await _dio
-          .get('/api/mobile/crypto/recommendations', queryParameters: {
-        'limit': limit,
-        if (risk != null) 'risk': risk,
-      });
-      if (response.data is List) return response.data;
-      return response.data['recommendations'] ?? response.data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoRecommendations failed: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> getMobileCryptoAnalysis(String coinId) async {
-    try {
-      final response =
-          await _dio.get('/api/mobile/crypto/analysis', queryParameters: {
-        'coin_id': coinId,
-      });
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoAnalysis failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getMobileCryptoLearning() async {
-    try {
-      final response = await _dio.get('/api/mobile/crypto/learning');
-      if (response.data is List) return response.data;
-      return response.data['lessons'] ?? response.data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoLearning failed: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> getMobileCryptoPortfolio() async {
-    try {
-      final response = await _dio.get('/api/mobile/crypto/portfolio');
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoPortfolio failed: $e');
-      return {};
-    }
-  }
-
-  Future<List<dynamic>> getMobileCryptoWatchlist() async {
-    try {
-      final response = await _dio.get('/api/mobile/crypto/watchlist');
-      if (response.data is List) return response.data;
-      return response.data['watchlist'] ?? response.data['data'] ?? [];
-    } catch (e) {
-      debugPrint('[API] getMobileCryptoWatchlist failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
-  // Push Token Registration
-  // ============================================================================
-  Future<Map<String, dynamic>> registerPushToken(String token) async {
-    try {
-      final response = await _dio.post('/api/push/register', data: {
-        'push_token': token,
-      });
-      return response.data;
-    } catch (e) {
-      debugPrint('[API] registerPushToken failed: $e');
       return {};
     }
   }
@@ -3120,133 +2286,6 @@ class GLMApiClient {
   // ============================================================================
   // PHASE5-053: New Endpoints for Commercial Launch
   // ============================================================================
-
-  /// GET /api/predictions/league-report?period=monthly
-  /// الدوري الممتاز للسوق — أفضل 10 أسهم/صفقات في الفترة
-  Future<Map<String, dynamic>> getLeagueReport(
-      {String period = 'monthly'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/predictions/league-report',
-        queryParameters: {'period': period},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getLeagueReport($period) failed: $e');
-      return {'success': false, 'league': []};
-    }
-  }
-
-  /// GET /api/fomo/missed-opportunities
-  /// FOMO Engine — الأرباح الفائتة للعميل المجاني
-  Future<Map<String, dynamic>> getFomoMissedOpportunities() async {
-    try {
-      final response = await _dio.get('/api/fomo/missed-opportunities');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getFomoMissedOpportunities failed: $e');
-      return {'success': false, 'missed_opportunities': []};
-    }
-  }
-
-  /// GET /api/portfolio/watchlists?user_id=U
-  /// قوائم المتابعة الخاصة بالمستخدم
-  Future<Map<String, dynamic>> getWatchlists(
-      {String userId = 'default'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/portfolio/watchlists',
-        queryParameters: {'user_id': userId},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getWatchlists failed: $e');
-      return {'success': false, 'watchlists': []};
-    }
-  }
-
-  /// Manage user watchlist — uses the real /api/watchlist endpoints.
-  ///
-  /// FIX: previously called POST /api/portfolio/watchlists which only had a
-  /// GET handler returning mock data. Now routes to the proper endpoints:
-  ///   - action 'add'    → POST   /api/watchlist        (body: {ticker, ...})
-  ///   - action 'remove' → DELETE /api/watchlist/{id}
-  ///   - action 'create' → POST   /api/watchlist        (creates entry with name as ticker)
-  Future<Map<String, dynamic>> manageWatchlist({
-    required String action,
-    int? watchlistId,
-    String? name,
-    String? ticker,
-    String userId = 'default',
-  }) async {
-    try {
-      if (action == 'remove' && watchlistId != null) {
-        final response = await _dio.delete('/api/watchlist/$watchlistId');
-        return response.data is Map<String, dynamic>
-            ? response.data
-            : {'success': true, 'data': response.data};
-      }
-
-      // 'add' and 'create' both POST to /api/watchlist
-      final body = <String, dynamic>{};
-      if (ticker != null) {
-        body['ticker'] = ticker;
-      } else if (name != null) {
-        body['ticker'] = name; // fallback: use name as ticker
-      } else {
-        return {'success': false, 'error': 'ticker or name required'};
-      }
-
-      final response = await _dio.post('/api/watchlist', data: body);
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'success': true, 'data': response.data};
-    } catch (e) {
-      debugPrint('[API] manageWatchlist($action) failed: $e');
-      return {'success': false};
-    }
-  }
-
-  /// GET /api/portfolio/master?user_id=U
-  /// المحفظة الأم (Master) — تجمع كل المحافظ الفرعية
-  Future<Map<String, dynamic>> getPortfolioMaster(
-      {String userId = 'default'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/portfolio/master',
-        queryParameters: {'user_id': userId},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getPortfolioMaster failed: $e');
-      return {'success': false, 'aggregated': {}};
-    }
-  }
-
-  /// GET /api/live/scan?limit=10
-  /// فحص لحظي لأعلى الفرص في السوق
-  Future<Map<String, dynamic>> getLiveScan({int limit = 10}) async {
-    try {
-      final response = await _dio.get(
-        '/api/live/scan',
-        queryParameters: {'limit': limit},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getLiveScan failed: $e');
-      return {'success': false, 'opportunities': []};
-    }
-  }
 
   // ===========================================================================
   // BRIEF-047/048: Live Monitor & Portfolio Alerts API
@@ -3587,43 +2626,6 @@ class GLMApiClient {
     return 'gambler';
   }
 
-  /// Get the persona config (stop factor, target factor, max risk %, etc.)
-  Map<String, dynamic> getPersonaVector(String persona) {
-    const vectors = {
-      'conservative': {
-        'stop_factor': 0.8,
-        'target_factor': 1.2,
-        'max_risk_percent': 1.0,
-        'cut_loss_threshold_pct': 8.0,
-        'average_down_max_pct': 5.0,
-        'hold_patience_days': 30,
-        'debt_paydown_ratio': 0.5,
-        'asset_ceilings': {'egx': 65, 'crypto': 0, 'gold': 25, 'cash': 10},
-      },
-      'balanced': {
-        'stop_factor': 1.0,
-        'target_factor': 1.0,
-        'max_risk_percent': 2.0,
-        'cut_loss_threshold_pct': 15.0,
-        'average_down_max_pct': 10.0,
-        'hold_patience_days': 60,
-        'debt_paydown_ratio': 0.3,
-        'asset_ceilings': {'egx': 55, 'crypto': 15, 'gold': 20, 'cash': 10},
-      },
-      'gambler': {
-        'stop_factor': 1.5,
-        'target_factor': 1.8,
-        'max_risk_percent': 4.5,
-        'cut_loss_threshold_pct': 25.0,
-        'average_down_max_pct': 20.0,
-        'hold_patience_days': 90,
-        'debt_paydown_ratio': 0.1,
-        'asset_ceilings': {'egx': 30, 'crypto': 60, 'gold': 5, 'cash': 5},
-      },
-    };
-    return vectors[persona] ?? vectors['balanced']!;
-  }
-
   // ============================================================================
   // 🔥 PHASE-9: Maker Radar / Liquidity / حركة السيولة والميكرز
   // ============================================================================
@@ -3665,7 +2667,8 @@ class GLMApiClient {
 
     final stocks = rawStocks.whereType<Map>().map((item) {
       final m = Map<String, dynamic>.from(item);
-      final phase = (m['phase'] ?? m['classification'] ?? '').toString().toUpperCase();
+      final phase =
+          (m['phase'] ?? m['classification'] ?? '').toString().toUpperCase();
       final isExit = {
         'DIRTY_DISTRIBUTION',
         'STEALTH_DISTRIBUTION',
@@ -3674,7 +2677,8 @@ class GLMApiClient {
         'RALLY_FADE',
       }.contains(phase);
       m['vol_ratio_now'] ??= m['volume_ratio'] ?? 0;
-      m['confidence_score'] ??= m['priority'] ?? m['who_buying_score'] ?? m['volume_score'] ?? 0;
+      m['confidence_score'] ??=
+          m['priority'] ?? m['who_buying_score'] ?? m['volume_score'] ?? 0;
       m['explosion_score'] ??= m['priority'] ?? m['vcp_score'] ?? 0;
       m['path'] ??= phase;
       m['expected'] ??= m['phase_reason'] ?? m['reason'] ?? '';
@@ -3692,8 +2696,8 @@ class GLMApiClient {
           p == 'INSTITUTIONAL_INFLOW';
     }).toList();
     if (topExplosions.isEmpty) {
-      topExplosions.addAll(
-          stocks.where((s) => s['signal_type'] == 'BUY').take(15));
+      topExplosions
+          .addAll(stocks.where((s) => s['signal_type'] == 'BUY').take(15));
     }
 
     final surgeDetector = stocks.where((s) {
@@ -3726,8 +2730,10 @@ class GLMApiClient {
       ...raw,
       'success': raw['success'] ?? true,
       'market': raw['market'] ?? market,
-      'total_scanned': raw['scanned_count'] ?? summary['scanned_count'] ?? stocks.length,
-      'under_microscope_count': stocks.where((s) => s['signal_type'] == 'BUY').length,
+      'total_scanned':
+          raw['scanned_count'] ?? summary['scanned_count'] ?? stocks.length,
+      'under_microscope_count':
+          stocks.where((s) => s['signal_type'] == 'BUY').length,
       'explosive_count': topExplosions.length,
       'top_explosions_count': topExplosions.length,
       'surge_detector_count': surgeDetector.length,
@@ -3759,32 +2765,6 @@ class GLMApiClient {
     }
   }
 
-  /// GET /api/maker-radar/live-watch
-  /// بيانات الـ live watch (لو شغّال)
-  Future<Map<String, dynamic>> getRadarLiveWatch() async {
-    try {
-      final response = await _dio.get('/api/maker-radar/live-watch');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getRadarLiveWatch failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/maker-radar/track
-  /// الأسهم المتتبّعة (tracked picks)
-  Future<List<dynamic>> getRadarTrackedStocks() async {
-    try {
-      final response = await _dio.get('/api/maker-radar/track');
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getRadarTrackedStocks failed: $e');
-      return [];
-    }
-  }
-
   /// POST /api/maker-radar/track
   /// تتبّع سهم (entry price + notes)
   Future<Map<String, dynamic>> trackRadarStock({
@@ -3810,487 +2790,11 @@ class GLMApiClient {
     }
   }
 
-  /// DELETE /api/maker-radar/track?ticker=COMI
-  /// إلغاء تتبّع سهم
-  Future<bool> untrackRadarStock(String ticker) async {
-    try {
-      await _dio.delete(
-        '/api/maker-radar/track',
-        queryParameters: {'ticker': ticker},
-      );
-      return true;
-    } catch (e) {
-      debugPrint('[API] untrackRadarStock($ticker) failed: $e');
-      return false;
-    }
-  }
-
-  /// GET /api/maker-radar/stock?ticker=COMI
-  /// بيانات الرادار لسهم واحد
-  Future<Map<String, dynamic>> getRadarStockData(String ticker) async {
-    try {
-      final response = await _dio.get(
-        '/api/maker-radar/stock',
-        queryParameters: {'ticker': ticker},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getRadarStockData($ticker) failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: Credentials Login (email/password) — besides Google
-  // ============================================================================
-
-  /// POST /api/auth/login
-  /// تسجيل دخول بـ email/username + password (مش Google)
-  Future<Map<String, dynamic>> credentialsLogin({
-    required String emailOrUsername,
-    required String password,
-  }) async {
-    try {
-      final response = await _dio.post(
-        '/api/auth/login',
-        data: {
-          'username_or_email': emailOrUsername,
-          'password': password,
-        },
-      );
-      final data = response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-      // لو فيه token، احفظه
-      if (data['token'] != null) {
-        await _saveAuthToken(data['token']);
-      }
-      if (data['user'] != null) {
-        await _saveUserData(User.fromJson(data['user']));
-      }
-      return data;
-    } catch (e) {
-      debugPrint('[API] credentialsLogin failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// POST /api/auth/register
-  /// تسجيل مستخدم جديد بـ email + username + password
-  Future<Map<String, dynamic>> register({
-    required String email,
-    required String username,
-    required String password,
-    String? name,
-  }) async {
-    try {
-      final response = await _dio.post(
-        '/api/auth/register',
-        data: {
-          'email': email,
-          'username': username,
-          'password': password,
-          if (name != null) 'name': name,
-        },
-      );
-      final data = response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-      if (data['token'] != null) {
-        await _saveAuthToken(data['token']);
-      }
-      if (data['user'] != null) {
-        await _saveUserData(User.fromJson(data['user']));
-      }
-      return data;
-    } catch (e) {
-      debugPrint('[API] register failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: Portfolio Master / Equity Curve / Accounts
-  // ============================================================================
-
-  /// GET /api/portfolio/equity-curve
-  /// منحنى القيمة الإجمالية للمحفظة (wealth_tracking table)
-  Future<List<dynamic>> getPortfolioEquityCurve({int days = 90}) async {
-    try {
-      final response = await _dio.get(
-        '/api/portfolio/equity-curve',
-        queryParameters: {'days': days},
-      );
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getPortfolioEquityCurve failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/portfolio/accounts
-  /// قائمة حسابات المحفظة (portfolios table)
-  Future<List<dynamic>> getPortfolioAccounts() async {
-    try {
-      final response = await _dio.get('/api/portfolio/accounts');
-      if (response.data is List) return response.data;
-      if (response.data is Map && response.data['accounts'] is List) {
-        return response.data['accounts'];
-      }
-      return [];
-    } catch (e) {
-      debugPrint('[API] getPortfolioAccounts failed: $e');
-      return [];
-    }
-  }
-
-  /// POST /api/portfolio/accounts
-  /// إنشاء حساب محفظة جديد
-  Future<Map<String, dynamic>> createPortfolioAccount({
-    required String name,
-    String? type,
-    double? initialCapital,
-  }) async {
-    try {
-      final response = await _dio.post(
-        '/api/portfolio/accounts',
-        data: {
-          'name': name,
-          if (type != null) 'type': type,
-          if (initialCapital != null) 'initial_capital': initialCapital,
-        },
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] createPortfolioAccount failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/portfolio/accounts/{id}/equity-curve
-  /// منحنى القيمة لحساب محفظة محدّد
-  Future<List<dynamic>> getAccountEquityCurve(String accountId,
-      {int days = 90}) async {
-    try {
-      final response = await _dio.get(
-        '/api/portfolio/accounts/$accountId/equity-curve',
-        queryParameters: {'days': days},
-      );
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getAccountEquityCurve($accountId) failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/portfolio/risk-summary
-  /// ملخص المخاطر للمحفظة
-  Future<Map<String, dynamic>> getPortfolioRiskSummary() async {
-    try {
-      final response = await _dio.get('/api/portfolio/risk-summary');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getPortfolioRiskSummary failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/portfolio/cashflow
-  /// تحليل التدفّقات النقدية للمحفظة
-  Future<Map<String, dynamic>> getPortfolioCashflow() async {
-    try {
-      final response = await _dio.get('/api/portfolio/cashflow');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getPortfolioCashflow failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/portfolio/smart-monitor/signals?ticker=COMI
-  /// إشارات الـ smart monitor لسهم محدّد أو لكل المحفظة
-  Future<Map<String, dynamic>> getSmartMonitorSignals({String? ticker}) async {
-    try {
-      final response = await _dio.get(
-        '/api/portfolio/smart-monitor/signals',
-        queryParameters: ticker != null ? {'ticker': ticker} : null,
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getSmartMonitorSignals failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/portfolio/bag-holder-rescue
-  /// تحليل إنقاذ الأسهم المعلّقة (bag holders)
-  Future<Map<String, dynamic>> getBagHolderRescue() async {
-    try {
-      final response = await _dio.get('/api/portfolio/bag-holder-rescue');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getBagHolderRescue failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: Crypto — activate dead-code methods (portfolio, stats, learning)
-  // ============================================================================
-
-  /// GET /api/crypto/watchlist — user crypto watchlist
-  Future<List<dynamic>> getCryptoWatchlist() async {
-    try {
-      final response = await _dio.get('/api/crypto/watchlist');
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getCryptoWatchlist failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/crypto/explosive — explosive cryptos (high volume surge)
-  Future<List<dynamic>> getExplosiveCryptos() async {
-    try {
-      final response = await _dio.get('/api/crypto/explosive');
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getExplosiveCryptos failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/crypto/flow?symbol=BTC — crypto flow analysis
-  Future<Map<String, dynamic>> getCryptoFlow(String symbol) async {
-    try {
-      final response = await _dio.get(
-        '/api/crypto/flow',
-        queryParameters: {'symbol': symbol},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getCryptoFlow($symbol) failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/crypto/full-analysis?coin_id=bitcoin — full crypto analysis
-  Future<Map<String, dynamic>> getCryptoFullAnalysis(String coinId) async {
-    try {
-      final response = await _dio.get(
-        '/api/crypto/full-analysis',
-        queryParameters: {'coin_id': coinId},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getCryptoFullAnalysis($coinId) failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/crypto/mr-signals — MR signals for crypto
-  Future<List<dynamic>> getCryptoMrSignals() async {
-    try {
-      final response = await _dio.get('/api/crypto/mr-signals');
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getCryptoMrSignals failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: News — per-stock news + news-feed
-  // ============================================================================
-
-  /// GET /api/news-feed — unified multi-source news feed
-  Future<List<dynamic>> getNewsFeed({String? market, int limit = 50}) async {
-    try {
-      final response = await _dio.get(
-        '/api/news-feed',
-        queryParameters: {
-          'market': market ?? 'EGX',
-          'limit': limit,
-        },
-      );
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getNewsFeed failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/news — news list (stocks.db consolidated)
-  Future<List<dynamic>> getNews({String? ticker, int limit = 50}) async {
-    try {
-      final response = await _dio.get(
-        '/api/news',
-        queryParameters: {
-          if (ticker != null) 'ticker': ticker,
-          'limit': limit,
-        },
-      );
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getNews failed: $e');
-      return [];
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: Market extras — top movers, sectors intelligence, morning bell
-  // ============================================================================
-
-  /// GET /api/market/top-movers — top gainers/losers
-  Future<Map<String, dynamic>> getMarketTopMovers(
-      {String market = 'EGX'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/market/top-movers',
-        queryParameters: {'market': market},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getMarketTopMovers failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/market/sectors/intelligence — sector intelligence
-  Future<Map<String, dynamic>> getSectorIntelligence() async {
-    try {
-      final response = await _dio.get('/api/market/sectors/intelligence');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getSectorIntelligence failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/market/morning-bell — morning bell (top 3 opportunities)
-  Future<Map<String, dynamic>> getMorningBell({String market = 'EGX'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/market/morning-bell',
-        queryParameters: {'market': market},
-      );
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getMorningBell failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/market/report/daily — daily market report
-  Future<Map<String, dynamic>> getDailyMarketReport() async {
-    try {
-      final response = await _dio.get('/api/market/report/daily');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getDailyMarketReport failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/market/report/weekly — weekly market report
-  Future<Map<String, dynamic>> getWeeklyMarketReport() async {
-    try {
-      final response = await _dio.get('/api/market/report/weekly');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getWeeklyMarketReport failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/market/exit-status — exit status for predictions
-  Future<Map<String, dynamic>> getMarketExitStatus() async {
-    try {
-      final response = await _dio.get('/api/market/exit-status');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getMarketExitStatus failed: $e');
-      return {};
-    }
-  }
-
-  // ============================================================================
-  // PHASE-9: Unified — personas, predictions, config (activate dead-code)
-  // ============================================================================
-
-  /// GET /api/unified/predictions — unified predictions (multi-market)
-  Future<List<dynamic>> getUnifiedPredictions({String market = 'EGX'}) async {
-    try {
-      final response = await _dio.get(
-        '/api/unified/predictions',
-        queryParameters: {'market': market},
-      );
-      return response.data is List ? response.data : [];
-    } catch (e) {
-      debugPrint('[API] getUnifiedPredictions failed: $e');
-      return [];
-    }
-  }
-
-  /// GET /api/predictions/honest-tracking/live-tracking — live tracking
-  Future<Map<String, dynamic>> getHonestLiveTracking() async {
-    try {
-      final response =
-          await _dio.get('/api/predictions/honest-tracking/live-tracking');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getHonestLiveTracking failed: $e');
-      return {};
-    }
-  }
-
-  /// GET /api/fomo/missed-opportunities — FOMO missed opportunities
-  Future<Map<String, dynamic>> getFomoMissed() async {
-    try {
-      final response = await _dio.get('/api/fomo/missed-opportunities');
-      return response.data is Map<String, dynamic>
-          ? response.data
-          : {'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getFomoMissed failed: $e');
-      return {};
-    }
-  }
-
   /// GET /api/stocks/[ticker]/comprehensive?market=EGX
   /// Mega-unified endpoint that bundles basic, price, keyMetrics, technical,
   /// maestro, hunter, board, news, predictions, and professional analysis.
-  Future<Map<String, dynamic>> getStockComprehensive(String ticker, {String market = 'EGX'}) async {
+  Future<Map<String, dynamic>> getStockComprehensive(String ticker,
+      {String market = 'EGX'}) async {
     try {
       final response = await _dio.get(
         '/api/stocks/${Uri.encodeComponent(ticker.toUpperCase())}/comprehensive',
@@ -4379,7 +2883,8 @@ class GLMApiClient {
   /// Returns current market regime (DEFENSIVE/NORMAL/AGGRESSIVE)
   Future<Map<String, dynamic>> getMarketRegime({String market = 'EGX'}) async {
     try {
-      final response = await _dio.get('/api/market/regime', queryParameters: {'market': market});
+      final response = await _dio
+          .get('/api/market/regime', queryParameters: {'market': market});
       return response.data is Map<String, dynamic>
           ? response.data as Map<String, dynamic>
           : <String, dynamic>{'data': response.data};
@@ -4398,7 +2903,8 @@ class GLMApiClient {
   /// UpgradeModal instead of generic empty state.
   Future<Map<String, dynamic>> getExitRadar({String market = 'EGX'}) async {
     try {
-      final response = await _dio.get('/api/maker-radar/exit-radar', queryParameters: {'market': market});
+      final response = await _dio.get('/api/maker-radar/exit-radar',
+          queryParameters: {'market': market});
       final raw = response.data is Map
           ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{'data': response.data};
@@ -4414,7 +2920,9 @@ class GLMApiClient {
           };
           for (final item in rawStocks.whereType<Map>()) {
             final s = Map<String, dynamic>.from(item);
-            final phase = (s['phase'] ?? s['classification'] ?? '').toString().toUpperCase();
+            final phase = (s['phase'] ?? s['classification'] ?? '')
+                .toString()
+                .toUpperCase();
             final chg = (s['change_percent'] as num?)?.toDouble() ?? 0;
             final upperWick = (s['upper_wick_pct'] as num?)?.toDouble() ?? 0;
             s['price'] ??= s['current_price'];
@@ -4422,13 +2930,16 @@ class GLMApiClient {
             s['strength'] ??= s['priority'] ?? s['volume_score'];
             if (phase == 'RALLY_FADE') {
               paths['X1']!.add(s);
-            } else if (phase == 'STEALTH_DISTRIBUTION' || phase == 'DIRTY_DISTRIBUTION') {
+            } else if (phase == 'STEALTH_DISTRIBUTION' ||
+                phase == 'DIRTY_DISTRIBUTION') {
               paths['X2']!.add(s);
-            } else if (phase == 'LIQUIDITY_SWEEP' && (chg < 0 || upperWick > 40)) {
+            } else if (phase == 'LIQUIDITY_SWEEP' &&
+                (chg < 0 || upperWick > 40)) {
               paths['X3']!.add(s);
             } else if (phase == 'WEAK_DOWNTREND') {
               paths['X4']!.add(s);
-            } else if (phase == 'RESISTANCE_REJECTION' || phase == 'SUSPICIOUS_WATCH') {
+            } else if (phase == 'RESISTANCE_REJECTION' ||
+                phase == 'SUSPICIOUS_WATCH') {
               paths['X5']!.add(s);
             }
           }
@@ -4441,7 +2952,8 @@ class GLMApiClient {
       // Preserve 403 body so caller can detect EXIT_RADAR_LOCKED + upgradeUrl.
       final body = e.response?.data;
       if (body is Map<String, dynamic>) {
-        debugPrint('[API] getExitRadar($market) ${e.response?.statusCode}: ${body['error']}');
+        debugPrint(
+            '[API] getExitRadar($market) ${e.response?.statusCode}: ${body['error']}');
         return body;
       }
       debugPrint('[API] getExitRadar($market) failed: $e');
@@ -4454,9 +2966,11 @@ class GLMApiClient {
 
   /// GET /api/maker-radar/multi-market?markets=EGX,US,CRYPTO
   /// Returns unified multi-market radar
-  Future<Map<String, dynamic>> getMultiMarketRadar({String markets = 'EGX,US,CRYPTO,GOLD'}) async {
+  Future<Map<String, dynamic>> getMultiMarketRadar(
+      {String markets = 'EGX,US,CRYPTO,GOLD'}) async {
     try {
-      final response = await _dio.get('/api/maker-radar/multi-market', queryParameters: {'markets': markets});
+      final response = await _dio.get('/api/maker-radar/multi-market',
+          queryParameters: {'markets': markets});
       final raw = response.data is Map
           ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{'data': response.data};
@@ -4474,7 +2988,8 @@ class GLMApiClient {
       final results = await Future.wait(
         marketList.map((m) async {
           try {
-            if (m == 'EGX' && (raw['stocks'] is List || raw['results'] is List)) {
+            if (m == 'EGX' &&
+                (raw['stocks'] is List || raw['results'] is List)) {
               return MapEntry(m, raw);
             }
             final r = await _dio.get(
@@ -4503,7 +3018,8 @@ class GLMApiClient {
             : const <dynamic>[];
         final regimeObj = d['market_regime'];
         final regime = regimeObj is Map
-            ? (regimeObj['regime'] ?? regimeObj['current_regime'] ?? 'NORMAL').toString()
+            ? (regimeObj['regime'] ?? regimeObj['current_regime'] ?? 'NORMAL')
+                .toString()
             : (regimeObj?.toString() ?? 'NORMAL');
         if (stocks.isNotEmpty) {
           marketsSummary.add({
@@ -4513,7 +3029,9 @@ class GLMApiClient {
           });
           for (final s in stocks.whereType<Map>()) {
             final sm = Map<String, dynamic>.from(s);
-            final phase = (sm['phase'] ?? sm['classification'] ?? '').toString().toUpperCase();
+            final phase = (sm['phase'] ?? sm['classification'] ?? '')
+                .toString()
+                .toUpperCase();
             if (!{
               'DIRTY_DISTRIBUTION',
               'STEALTH_DISTRIBUTION',
@@ -4537,161 +3055,12 @@ class GLMApiClient {
         'success': marketsSummary.isNotEmpty || (raw['success'] == true),
         'markets': marketsSummary,
         'top_picks': allCandidates.take(5).toList(),
-        'updated_at': raw['persisted_at'] ?? raw['decision_date'] ?? DateTime.now().toIso8601String(),
+        'updated_at': raw['persisted_at'] ??
+            raw['decision_date'] ??
+            DateTime.now().toIso8601String(),
       };
     } catch (e) {
       debugPrint('[API] getMultiMarketRadar($markets) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/radar/accuracy?market=EGX
-  /// Returns historical accuracy of radar signals
-  Future<Map<String, dynamic>> getRadarAccuracy({String market = 'EGX', int days = 90}) async {
-    try {
-      final response = await _dio.get('/api/radar/accuracy',
-          queryParameters: {'market': market, 'days': days});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getRadarAccuracy($market,$days) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/maker-radar/timeline?ticker=COMI
-  /// Returns signal tracking timeline for a stock
-  Future<Map<String, dynamic>> getSignalTimeline({required String ticker, int days = 30}) async {
-    try {
-      final response = await _dio.get('/api/maker-radar/timeline',
-          queryParameters: {'ticker': ticker, 'days': days});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getSignalTimeline($ticker,$days) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/radar/weekly-report
-  /// Returns the latest weekly radar report
-  Future<Map<String, dynamic>> getWeeklyReport() async {
-    try {
-      final response = await _dio.get('/api/radar/weekly-report');
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getWeeklyReport failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/stocks/{ticker}/publish-data
-  /// Returns unified stock data for publishing
-  Future<Map<String, dynamic>> getStockPublishData({required String ticker}) async {
-    try {
-      final response = await _dio.get('/api/stocks/${ticker.toUpperCase()}/publish-data');
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getStockPublishData($ticker) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/radar/personalized
-  /// Returns personalized radar based on user profile
-  Future<Map<String, dynamic>> getPersonalizedRadar() async {
-    try {
-      final response = await _dio.get('/api/radar/personalized');
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getPersonalizedRadar failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// POST /api/telegram/publish-stock
-  /// Publishes a stock analysis to Telegram channel
-  Future<Map<String, dynamic>> publishStockToTelegram({required String ticker, String? market, String? channelId}) async {
-    try {
-      final response = await _dio.post('/api/telegram/publish-stock', data: {
-        'ticker': ticker,
-        'market': market ?? 'EGX',
-        if (channelId != null) 'channel_id': channelId,
-      });
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] publishStockToTelegram($ticker) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/maker-radar/entry-timing?ticker=COMI
-  /// Returns entry timing score (0-100)
-  Future<Map<String, dynamic>> getEntryTiming({required String ticker}) async {
-    try {
-      final response = await _dio.get('/api/maker-radar/entry-timing',
-          queryParameters: {'ticker': ticker});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getEntryTiming($ticker) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/maker-radar/footprint?ticker=COMI&days=30
-  /// Returns liquidity footprint (volume profile by price level)
-  Future<Map<String, dynamic>> getLiquidityFootprint({required String ticker, int days = 30}) async {
-    try {
-      final response = await _dio.get('/api/maker-radar/footprint',
-          queryParameters: {'ticker': ticker, 'days': days});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getLiquidityFootprint($ticker,$days) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/maker-radar/sector-treemap
-  /// Returns sector liquidity treemap data
-  Future<Map<String, dynamic>> getSectorTreemap({int days = 30}) async {
-    try {
-      final response = await _dio.get('/api/maker-radar/sector-treemap',
-          queryParameters: {'days': days});
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getSectorTreemap($days) failed: $e');
-      return {'success': false, 'error': e.toString()};
-    }
-  }
-
-  /// GET /api/maker-radar/signal-tracker
-  /// Returns signal tracker stats (win rate per signal type)
-  Future<Map<String, dynamic>> getSignalTrackerStats({int days = 30, String? signalType}) async {
-    try {
-      final params = <String, dynamic>{'days': days};
-      if (signalType != null) params['signal_type'] = signalType;
-      final response = await _dio.get('/api/maker-radar/signal-tracker', queryParameters: params);
-      return response.data is Map<String, dynamic>
-          ? response.data as Map<String, dynamic>
-          : <String, dynamic>{'data': response.data};
-    } catch (e) {
-      debugPrint('[API] getSignalTrackerStats($days,${signalType ?? 'all'}) failed: $e');
       return {'success': false, 'error': e.toString()};
     }
   }
@@ -4753,13 +3122,16 @@ class GLMApiClient {
       if (market != null) params['market'] = market;
       final response = await _dio.get('/api/news', queryParameters: params);
       final data = response.data;
+      List<dynamic> list = [];
       if (data is Map<String, dynamic>) {
-        final news = data['news'];
-        return news is List ? news : <dynamic>[];
+        list = data['news'] ?? <dynamic>[];
+      } else if (data is List) {
+        list = data;
       }
-      return data is List ? data : <dynamic>[];
+      return deduplicateNews(list);
     } catch (e) {
-      debugPrint('[API] getPersonalizedNews(tickers=${tickers.length},limit=$limit) failed: $e');
+      debugPrint(
+          '[API] getPersonalizedNews(tickers=${tickers.length},limit=$limit) failed: $e');
       return <dynamic>[];
     }
   }
@@ -4802,7 +3174,8 @@ class GLMApiClient {
       );
       return list
           .whereType<Map>()
-          .map((e) => SpeculativeLiveOpportunity.fromJson(Map<String, dynamic>.from(e)))
+          .map((e) =>
+              SpeculativeLiveOpportunity.fromJson(Map<String, dynamic>.from(e)))
           .toList();
     } catch (e) {
       debugPrint('[API] getSpeculativeLiveOpportunities($market) failed: $e');
@@ -4831,6 +3204,8 @@ class GLMApiClient {
               ? Map<String, dynamic>.from(response.data as Map)
               : <String, dynamic>{};
           if (data['available'] == true) {
+            data['source'] = data['source'] ?? 'lifecycle_api';
+            data['lifecycle_available'] = true;
             return data;
           }
           // Fallback to live /api/maker-radar when /api/opportunity-radar is unavailable on server
@@ -4863,11 +3238,15 @@ class GLMApiClient {
   }) async {
     final radar = await getMakerRadar(market: market);
     final rawStocks = radar['stocks'] ?? radar['results'];
+    const derivedReason =
+        'سجل دورة الفرصة غير متاح حالياً — يتم عرض تصنيف تقديري مستنتج من رادار السيولة';
     if (rawStocks is! List || rawStocks.isEmpty) {
       return <String, dynamic>{
         'success': true,
         'available': false,
-        'reason': 'لا توجد بيانات رادار متاحة حالياً',
+        'source': 'derived_from_radar',
+        'lifecycle_available': false,
+        'reason': derivedReason,
         'counts': const {
           'EARLY_DISCOVERY': 0,
           'WATCHING': 0,
@@ -4921,9 +3300,13 @@ class GLMApiClient {
         'market': m['market']?.toString() ?? market,
         'discovery_state': ds,
         'signal_state': phase,
-        'scenario_type': m['stock_phase']?.toString() ?? m['liquidity_bucket_ar']?.toString(),
+        'scenario_type': m['stock_phase']?.toString() ??
+            m['liquidity_bucket_ar']?.toString(),
         'created_at': radar['decision_date']?.toString(),
-        'updated_at': (m['scan_timestamp'] ?? radar['persisted_at'] ?? radar['decision_date'])?.toString(),
+        'updated_at': (m['scan_timestamp'] ??
+                radar['persisted_at'] ??
+                radar['decision_date'])
+            ?.toString(),
       });
     }
 
@@ -4935,6 +3318,9 @@ class GLMApiClient {
     return <String, dynamic>{
       'success': true,
       'available': true,
+      'source': 'derived_from_radar',
+      'lifecycle_available': false,
+      'reason': derivedReason,
       'counts': counts,
       'items': filtered,
     };
@@ -4976,7 +3362,8 @@ class GLMApiClient {
           ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{};
     } catch (e) {
-      debugPrint('[API] getLiquidityRadarTradePlan($cleanTicker,$market) failed: $e');
+      debugPrint(
+          '[API] getLiquidityRadarTradePlan($cleanTicker,$market) failed: $e');
       return <String, dynamic>{'status': 'UNAVAILABLE'};
     }
   }
@@ -5018,7 +3405,8 @@ class GLMApiClient {
     String? date,
     String? ticker,
   }) async {
-    final cacheKey = 'daily_market_intelligence_${market}_${date ?? 'latest'}_${ticker ?? 'all'}';
+    final cacheKey =
+        'daily_market_intelligence_${market}_${date ?? 'latest'}_${ticker ?? 'all'}';
     return _cachedValue<DailyMarketIntelligence>(
       key: cacheKey,
       ttl: ApiCacheManager.marketTtl,

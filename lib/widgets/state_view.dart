@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../theme/typography.dart';
 
 // ============================================================================
@@ -29,7 +30,7 @@ class StateView extends StatelessWidget {
             children: [
               const CircularProgressIndicator(color: AppColors.primary),
               const SizedBox(height: 16),
-              Text('جاري التحميل...', style: AppTypography.bodyMedium.copyWith(color: AppColors.textMuted)),
+              Text('جاري التحميل...', style: AppTypography.bodyMedium(context).copyWith(color: context.palette.textMuted)),
             ],
           ),
         ),
@@ -49,7 +50,7 @@ class StateView extends StatelessWidget {
                 child: const Icon(Icons.error_outline, color: AppColors.danger, size: 32),
               ),
               const SizedBox(height: 16),
-              Text(error!, style: AppTypography.bodyMedium, textAlign: TextAlign.center),
+              Text(error!, style: AppTypography.bodyMedium(context), textAlign: TextAlign.center),
               if (onRetry != null) ...[
                 const SizedBox(height: 16),
                 ElevatedButton.icon(
@@ -72,9 +73,9 @@ class StateView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.inbox_outlined, size: 48, color: AppColors.textMuted.withValues(alpha: 0.5)),
+              Icon(Icons.inbox_outlined, size: 48, color: context.palette.textMuted.withValues(alpha: 0.5)),
               const SizedBox(height: 12),
-              Text(emptyMessage ?? 'لا توجد بيانات', style: AppTypography.bodyMedium),
+              Text(emptyMessage ?? 'لا توجد بيانات', style: AppTypography.bodyMedium(context)),
             ],
           ),
         ),
@@ -102,7 +103,7 @@ class DataRowWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final isPositive = (change ?? 0) >= 0;
     final changeColor = change == null
-        ? AppColors.textMuted
+        ? context.palette.textMuted
         : isPositive
             ? AppColors.success
             : AppColors.danger;
@@ -113,9 +114,9 @@ class DataRowWidget extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: context.palette.surface,
           borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(color: AppColors.border),
+          border: Border.all(color: context.palette.border),
         ),
         child: Row(
           children: [
@@ -130,9 +131,9 @@ class DataRowWidget extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: AppTypography.titleSmall),
+                  Text(title, style: AppTypography.titleSmall(context)),
                   if (subtitle != null)
-                    Text(subtitle!, style: AppTypography.bodySmall),
+                    Text(subtitle!, style: AppTypography.bodySmall(context)),
                 ],
               ),
             ),
@@ -140,11 +141,11 @@ class DataRowWidget extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(value!, style: AppTypography.titleSmall),
+                  Text(value!, style: AppTypography.titleSmall(context)),
                   if (change != null)
                     Text(
                       '${isPositive ? '+' : ''}${change!.toStringAsFixed(2)}%',
-                      style: AppTypography.bodySmall.copyWith(color: changeColor),
+                      style: AppTypography.bodySmall(context).copyWith(color: changeColor),
                     ),
                 ],
               ),
@@ -182,9 +183,9 @@ class InfoCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: context.palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -195,13 +196,13 @@ class InfoCard extends StatelessWidget {
                 Icon(icon, size: 16, color: _toneColor),
                 const SizedBox(width: 6),
               ],
-              Text(title, style: AppTypography.bodySmall),
+              Text(title, style: AppTypography.bodySmall(context)),
             ],
           ),
           const SizedBox(height: 6),
-          Text(value, style: AppTypography.headline4.copyWith(color: _toneColor)),
+          Text(value, style: AppTypography.headline4(context).copyWith(color: _toneColor)),
           if (subtitle != null)
-            Text(subtitle!, style: AppTypography.bodySmall),
+            Text(subtitle!, style: AppTypography.bodySmall(context)),
         ],
       ),
     );
@@ -228,7 +229,7 @@ class SectionHeader extends StatelessWidget {
             Icon(icon, size: 18, color: AppColors.primary),
             const SizedBox(width: 8),
           ],
-          Text(title, style: AppTypography.titleMedium),
+          Text(title, style: AppTypography.titleMedium(context)),
           const Spacer(),
           if (onSeeAll != null)
             TextButton(
@@ -326,8 +327,8 @@ class BadgeWidget extends StatelessWidget {
         textColor = AppColors.danger;
         break;
       default:
-        bgColor = AppColors.surfaceMuted;
-        textColor = AppColors.textSecondary;
+        bgColor = context.palette.surfaceMuted;
+        textColor = context.palette.textSecondary;
     }
 
     return Container(
@@ -354,7 +355,7 @@ class ProgressBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(height / 2),
       child: LinearProgressIndicator(
         value: progress / 100,
-        backgroundColor: AppColors.surfaceMuted,
+        backgroundColor: context.palette.surfaceMuted,
         valueColor: AlwaysStoppedAnimation<Color>(color),
         minHeight: height,
       ),
@@ -420,7 +421,7 @@ class ChipFilter extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? AppColors.primary : AppColors.surfaceMuted,
+          color: active ? AppColors.primary : context.palette.surfaceMuted,
           borderRadius: BorderRadius.circular(AppRadius.full),
         ),
         child: Text(
@@ -428,7 +429,7 @@ class ChipFilter extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: active ? AppColors.white : AppColors.textSecondary,
+            color: active ? AppColors.white : context.palette.textSecondary,
           ),
         ),
       ),

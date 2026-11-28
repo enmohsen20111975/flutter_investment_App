@@ -8,6 +8,7 @@
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import 'speculative_live_screen.dart';
 import 'radar_screen.dart';
 import 'opportunity_radar_screen.dart';
@@ -66,16 +67,16 @@ class _RadarHubScreenState extends State<RadarHubScreen>
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.quantumBg,
+        backgroundColor: context.palette.background,
         appBar: AppBar(
-          backgroundColor: AppColors.quantumBg,
+          backgroundColor: context.palette.background,
           elevation: 0,
           title: Container(
             height: 44,
             decoration: BoxDecoration(
-              color: AppColors.quantumSurface,
+              color: context.palette.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.quantumGlassBorder),
+              border: Border.all(color: context.palette.border),
             ),
             child: TabBar(
               controller: _tabController,
@@ -86,7 +87,7 @@ class _RadarHubScreenState extends State<RadarHubScreen>
                 borderRadius: BorderRadius.circular(10),
               ),
               labelColor: Colors.black,
-              unselectedLabelColor: Colors.white70,
+              unselectedLabelColor: context.palette.textSecondary,
               labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
               unselectedLabelStyle: const TextStyle(fontSize: 12),
               tabAlignment: TabAlignment.start,

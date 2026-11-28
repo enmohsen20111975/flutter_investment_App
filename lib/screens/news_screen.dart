@@ -4,9 +4,14 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/official_links.dart';
+import '../core/news_utils.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../api/client.dart';
 import '../models/types.dart';
+import '../models/disclosure.dart';
 import 'stock_history_screen.dart';
 
 class NewsScreen extends StatefulWidget {
@@ -18,9 +23,10 @@ class NewsScreen extends StatefulWidget {
 
 class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  late Future<List<dynamic>> _newsFuture = GLMApiClient.instance.getLatestNews();
-  late Future<List<CompanyDisclosure>> _disclosuresFuture = GLMApiClient.instance.getCompanyDisclosures('EGX');
+  late Future<List<dynamic>> _newsFuture;
+  late Future<List<CompanyDisclosure>> _disclosuresFuture;
   String _selectedCategory = 'الكل';
+  String _activeMarket = 'EGX';
 
   final List<String> _categories = ['الكل', 'البورصة المصرية', 'الاقتصاد الكلي', 'الذهب والعملات'];
 
@@ -28,7 +34,11 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _refreshData();
+    // Assign futures synchronously so the first build never hits a
+    // LateInitializationError while we wait for SharedPreferences.
+    _newsFuture = GLMApiClient.instance.getLatestNews(market: _activeMarket);
+    _disclosuresFuture = GLMApiClient.instance.getCompanyDisclosures(_activeMarket);
+    _loadActiveMarket();
   }
 
   @override
@@ -37,28 +47,38 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  Future<void> _loadActiveMarket() async {
+    final prefs = await SharedPreferences.getInstance();
+    final market = prefs.getString('active_market') ?? 'EGX';
+    if (!mounted || market == _activeMarket) return;
+    setState(() {
+      _activeMarket = market;
+      _newsFuture = GLMApiClient.instance.getLatestNews(market: _activeMarket);
+      _disclosuresFuture = GLMApiClient.instance.getCompanyDisclosures(_activeMarket);
+    });
+  }
+
   void _refreshData() {
     setState(() {
-      _newsFuture = GLMApiClient.instance.getLatestNews();
-      _disclosuresFuture = GLMApiClient.instance.getCompanyDisclosures('EGX');
+      _newsFuture = GLMApiClient.instance.getLatestNews(market: _activeMarket);
+      _disclosuresFuture = GLMApiClient.instance.getCompanyDisclosures(_activeMarket);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    // i18n helper
     return Scaffold(
-      backgroundColor: AppColors.quantumBg,
+      backgroundColor: context.palette.background,
       appBar: AppBar(
-        backgroundColor: AppColors.quantumSurface,
+        backgroundColor: context.palette.surface,
         elevation: 0,
-        title: const Text('الأخبار والإفصاحات', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: Text('الأخبار والإفصاحات', style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold)),
         bottom: TabBar(
           controller: _tabController,
           indicatorColor: AppColors.quantumEmerald,
           labelColor: AppColors.quantumEmerald,
-          unselectedLabelColor: Colors.white60,
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+          unselectedLabelColor: context.palette.textMuted,
+          labelStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
           tabs: const [
             Tab(text: 'الأخبار الاقتصادية 📰'),
             Tab(text: 'إفصاحات الشركات 📜'),
@@ -80,7 +100,7 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
       future: _newsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppColors.quantumEmerald));
+          return Center(child: CircularProgressIndicator(color: AppColors.quantumEmerald));
         }
 
         if (snapshot.hasError) {
@@ -88,25 +108,28 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.error_outline, size: 48, color: AppColors.quantumCrimson),
-                const SizedBox(height: 12),
-                const Text('حدث خطأ في جلب الأخبار', style: TextStyle(color: Colors.white70)),
-                const SizedBox(height: 12),
+                Icon(Icons.error_outline, size: 48, color: AppColors.quantumCrimson),
+                SizedBox(height: 12),
+                Text('حدث خطأ في جلب الأخبار', style: TextStyle(color: context.palette.textSecondary)),
+                SizedBox(height: 12),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: AppColors.quantumEmerald, foregroundColor: Colors.black),
                   onPressed: _refreshData,
-                  child: const Text('إعادة المحاولة'),
+                  child: Text('إعادة المحاولة'),
                 ),
               ],
             ),
           );
         }
 
-        final newsList = snapshot.data ?? [];
+        final rawNewsList = snapshot.data ?? [];
+        final filteredNews = _selectedCategory == 'الكل'
+            ? rawNewsList
+            : rawNewsList.where((item) => newsMatchesCategory(item, _selectedCategory)).toList();
 
         return RefreshIndicator(
           color: AppColors.quantumEmerald,
-          backgroundColor: AppColors.quantumGlass,
+          backgroundColor: context.palette.surfaceMuted,
           onRefresh: () async => _refreshData(),
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -129,16 +152,16 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                           setState(() => _selectedCategory = cat);
                         },
                         selectedColor: AppColors.quantumEmerald,
-                        backgroundColor: AppColors.quantumGlass,
+                        backgroundColor: context.palette.surfaceMuted,
                         labelStyle: TextStyle(
-                          color: isSelected ? Colors.black : Colors.white70,
+                          color: isSelected ? Colors.black : context.palette.textSecondary,
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
                         ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20),
                           side: BorderSide(
-                            color: isSelected ? AppColors.quantumEmerald : AppColors.quantumGlassBorder,
+                            color: isSelected ? AppColors.quantumEmerald : context.palette.border,
                           ),
                         ),
                       ),
@@ -146,28 +169,29 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                   },
                 ),
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16),
 
-              if (newsList.isEmpty)
+              if (filteredNews.isEmpty)
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.all(40),
-                    child: Text('لا توجد أخبار حديثة حالياً', style: TextStyle(color: Colors.white.withValues(alpha: 0.5))),
+                    child: Text('لا توجد أخبار حديثة حالياً', style: TextStyle(color: context.palette.text.withValues(alpha: 0.5))),
                   ),
                 )
               else
-                ...newsList.map((item) {
+                ...filteredNews.map((item) {
                   final title = item['title'] ?? item['headline'] ?? 'خبر اقتصادي عاجل';
                   final source = item['source'] ?? 'البورصة المصرية';
-                  final time = item['published_at'] ?? item['time'] ?? 'منذ ساعتين';
+                  final rawTime = item['published_at'] ?? item['time'] ?? item['created_at'] ?? item['date'] ?? '';
+                  final time = formatRelativeTimeArabic(rawTime);
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: AppColors.quantumGlass,
+                      color: context.palette.surfaceMuted,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppColors.quantumGlassBorder),
+                      border: Border.all(color: context.palette.border),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,13 +205,35 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                                 color: AppColors.quantumEmerald.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(4),
                               ),
-                              child: Text(source, style: const TextStyle(color: AppColors.quantumEmerald, fontSize: 11, fontWeight: FontWeight.bold)),
+                              child: Text(source, style: TextStyle(color: AppColors.quantumEmerald, fontSize: 11, fontWeight: FontWeight.bold)),
                             ),
-                            Text(time, style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                            Text(time, style: TextStyle(color: context.palette.textMuted, fontSize: 11)),
+                            IconButton(
+                              icon: Icon(Icons.share_rounded, size: 18),
+                              color: context.palette.textSecondary,
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              tooltip: 'مشاركة',
+                              onPressed: () {
+                                final summary = (item['summary'] ??
+                                        item['description'] ??
+                                        item['content'] ??
+                                        '')
+                                    .toString();
+                                OfficialLinks.showQuickShareModal(
+                                  context,
+                                  title: title.toString(),
+                                  body: summary.isNotEmpty
+                                      ? summary
+                                      : 'خبر اقتصادي عاجل',
+                                );
+                              },
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14, height: 1.4)),
+                        SizedBox(height: 10),
+                        Text(title, style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14, height: 1.4)),
                       ],
                     ),
                   );
@@ -204,7 +250,7 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
       future: _disclosuresFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppColors.quantumEmerald));
+          return Center(child: CircularProgressIndicator(color: AppColors.quantumEmerald));
         }
 
         if (snapshot.hasError) {
@@ -212,25 +258,26 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.error_outline, size: 48, color: AppColors.quantumCrimson),
-                const SizedBox(height: 12),
-                const Text('حدث خطأ في جلب الإفصاحات', style: TextStyle(color: Colors.white70)),
-                const SizedBox(height: 12),
+                Icon(Icons.error_outline, size: 48, color: AppColors.quantumCrimson),
+                SizedBox(height: 12),
+                Text('حدث خطأ في جلب الإفصاحات', style: TextStyle(color: context.palette.textSecondary)),
+                SizedBox(height: 12),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: AppColors.quantumEmerald, foregroundColor: Colors.black),
                   onPressed: _refreshData,
-                  child: const Text('إعادة المحاولة'),
+                  child: Text('إعادة المحاولة'),
                 ),
               ],
             ),
           );
         }
 
-        final disclosures = snapshot.data ?? [];
+        final rawDisclosures = snapshot.data ?? [];
+        final disclosures = deduplicateDisclosures(rawDisclosures);
 
         return RefreshIndicator(
           color: AppColors.quantumEmerald,
-          backgroundColor: AppColors.quantumGlass,
+          backgroundColor: context.palette.surfaceMuted,
           onRefresh: () async => _refreshData(),
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
@@ -240,7 +287,7 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(40),
-                    child: Text('لا توجد إفصاحات شركات مسجلة', style: TextStyle(color: Colors.white.withValues(alpha: 0.5))),
+                    child: Text('لا توجد إفصاحات شركات مسجلة', style: TextStyle(color: context.palette.text.withValues(alpha: 0.5))),
                   ),
                 );
               }
@@ -249,9 +296,9 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.quantumGlass,
+                  color: context.palette.surfaceMuted,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.quantumGlassBorder),
+                  border: Border.all(color: context.palette.border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -277,21 +324,21 @@ class _NewsScreenState extends State<NewsScreen> with SingleTickerProviderStateM
                             ),
                             child: Text(
                               item.symbol,
-                              style: const TextStyle(color: AppColors.quantumGold, fontWeight: FontWeight.bold, fontSize: 12),
+                              style: TextStyle(color: AppColors.quantumGold, fontWeight: FontWeight.bold, fontSize: 12),
                             ),
                           ),
                         ),
                         Text(
                           '${item.date.day}/${item.date.month}/${item.date.year}',
-                          style: const TextStyle(color: Colors.white38, fontSize: 11),
+                          style: TextStyle(color: context.palette.textMuted, fontSize: 11),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Text(item.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                    SizedBox(height: 10),
+                    Text(item.title, style: TextStyle(color: context.palette.text, fontWeight: FontWeight.bold, fontSize: 14)),
                     if (item.summary != null) ...[
-                      const SizedBox(height: 6),
-                      Text(item.summary!, style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.3)),
+                      SizedBox(height: 6),
+                      Text(item.summary!, style: TextStyle(color: context.palette.textSecondary, fontSize: 12, height: 1.3)),
                     ],
                   ],
                 ),

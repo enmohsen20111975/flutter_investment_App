@@ -69,7 +69,7 @@ class UpgradeModal {
                     if (reason != null)
                       Text(
                         reason,
-                        style: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondary),
+                        style: AppTypography.bodyMedium(context).copyWith(color: AppColors.textSecondary),
                         textAlign: TextAlign.center,
                       ),
                     const SizedBox(height: 24),
@@ -157,7 +157,7 @@ class UpgradeModal {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: AppTypography.titleSmall),
+                Text(title, style: AppTypography.titleSmall(context)),
                 const SizedBox(height: 4),
                 Text(price, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primary)),
               ],

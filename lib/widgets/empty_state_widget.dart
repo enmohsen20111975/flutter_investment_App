@@ -31,7 +31,7 @@ class EmptyStateWidget extends StatelessWidget {
           children: [
             Icon(icon, size: 48, color: AppColors.textMuted.withValues(alpha: 0.5)),
             const SizedBox(height: 12),
-            Text(message, style: AppTypography.bodyMedium),
+            Text(message, style: AppTypography.bodyMedium(context)),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 16),
               ElevatedButton.icon(

@@ -345,7 +345,7 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
             const SizedBox(width: 10),
             Expanded(
                 child:
-                    Text(ticker.toString(), style: AppTypography.titleSmall)),
+                    Text(ticker.toString(), style: AppTypography.titleSmall(context))),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
@@ -432,7 +432,7 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
         Row(children: [
           Icon(icon, size: 18, color: AppColors.primary),
           const SizedBox(width: 8),
-          Text(title, style: AppTypography.titleSmall)
+          Text(title, style: AppTypography.titleSmall(context))
         ]),
         if (content.isNotEmpty) ...[
           const SizedBox(height: 8),

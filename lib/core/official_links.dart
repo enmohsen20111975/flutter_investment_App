@@ -16,6 +16,7 @@ class OfficialLinks {
   static const String facebook =
       'https://www.facebook.com/profile.php?id=61590600300048';
   static const String telegram = 'https://t.me/Arabian_investment_guide';
+  static const String telegramBot = 'https://t.me/investusernamebot';
   static const String whatsapp =
       'https://chat.whatsapp.com/L9hjEpJloAZAUvwMzB10Tc';
 
@@ -23,16 +24,123 @@ class OfficialLinks {
       'انضم الآن إلى مجتمع المتداولين بلا مشاعر، ودع الأرقام تقود محفظتك! 📈';
 
   static const String officialLinksBlock = '''
-━━━━━
-
 $communityPrompt
 
-🔗 روابطنا الرسمية:
-🌐 الموقع: $website
-📱 أندرويد: $android
-📘 فيسبوك: $facebook
-✈️ تليجرام: $telegram
-💬 واتساب: $whatsapp''';
+🌐 الموقع الإلكتروني: $website
+📱 تطبيق أندرويد: $android
+🤖 بوت التحليل الذكي: $telegramBot
+✈️ قناة تليجرام: $telegram
+💬 جروب واتساب: $whatsapp
+📘 صفحة فيسبوك: $facebook
+
+⚠️ تنبيه: هذا تحليل فني ومعلوماتي لأغراض تعليمية وليس توصية استثمارية مباشرة.''';
+
+  static Future<void> openUrl(String url) async {
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  static void showQuickShareModal(BuildContext context,
+      {required String title, required String body}) {
+    final text = '$title\n$body\n$officialLinksBlock';
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.quantumSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  label: const Text('مشاركة عبر النظام',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    SharePlus.instance.share(ShareParams(text: text));
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _quickButton('واتساب', const Color(0xFF25D366), Icons.chat, () {
+                        Navigator.pop(ctx);
+                        launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}'),
+                            mode: LaunchMode.externalApplication);
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _quickButton('تليجرام', const Color(0xFF0088CC), Icons.send, () {
+                        Navigator.pop(ctx);
+                        launchUrl(Uri.parse('https://t.me/share/url?url=${Uri.encodeComponent(OfficialLinks.website)}&text=${Uri.encodeComponent(text)}'),
+                            mode: LaunchMode.externalApplication);
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _quickButton('فيسبوك', const Color(0xFF1877F2), Icons.facebook, () {
+                        Navigator.pop(ctx);
+                        launchUrl(Uri.parse('https://www.facebook.com/sharer/sharer.php?u=${Uri.encodeComponent(OfficialLinks.website)}'),
+                            mode: LaunchMode.externalApplication);
+                      }),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _quickButton('نسخ', AppColors.card, Icons.copy_rounded, () {
+                        Navigator.pop(ctx);
+                        Clipboard.setData(ClipboardData(text: text));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('تم النسخ'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      }, textColor: AppColors.text),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static Widget _quickButton(String label, Color color, IconData icon, VoidCallback onTap,
+      {Color? textColor}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(10)),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: textColor ?? Colors.white),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(color: textColor ?? Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// اسم مستعار للتوافق مع شاشات المشاركة السابقة
   static const String linksBlock = officialLinksBlock;

@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/client.dart';
+import '../core/official_links.dart';
 import '../models/radar_models.dart';
 import '../theme/colors.dart';
 import 'stock_history_screen.dart';
@@ -225,6 +226,19 @@ class _SpeculativeLiveScreenState extends State<SpeculativeLiveScreen>
                         fontWeight: FontWeight.bold),
                   ),
                 ),
+                IconButton(
+                  icon: const Icon(Icons.share_rounded, size: 18),
+                  color: Colors.white70,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'مشاركة',
+                  onPressed: () => OfficialLinks.showQuickShareModal(
+                    context,
+                    title: 'فرصة مضارب حي: ${opp.ticker}',
+                    body: _shareBody(opp),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -274,5 +288,16 @@ class _SpeculativeLiveScreenState extends State<SpeculativeLiveScreen>
         ),
       ],
     );
+  }
+
+  String _fmt(double? v) => v != null ? v.toStringAsFixed(2) : '—';
+
+  String _shareBody(SpeculativeLiveOpportunity opp) {
+    return 'الإشارة: ${opp.signal}\n'
+        'السعر المرجعي: ${_fmt(opp.entryPrice)}\n'
+        'الهدف 1: ${_fmt(opp.targetPrice)}\n'
+        'الهدف 2: ${_fmt(opp.targetPrice2)}\n'
+        'الوقف: ${_fmt(opp.stopLoss)}\n'
+        'R:R: ${opp.riskReward != null ? '${opp.riskReward!.toStringAsFixed(2)}x' : '—'}';
   }
 }

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// AppLocalizations — نظام ترجمة بسيط (عربى/إنجليزى)
 class AppLocalizations {
   static const String _prefKey = 'app_language';
+  static const String _legacyKey = 'language';
   static Locale _currentLocale = const Locale('ar', 'EG');
 
   static Locale get currentLocale => _currentLocale;
@@ -12,8 +12,13 @@ class AppLocalizations {
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    final code = prefs.getString(_prefKey) ?? 'ar';
+    String? code = prefs.getString(_prefKey);
+    if (code == null) {
+      code = prefs.getString(_legacyKey);
+    }
+    code = code ?? 'ar';
     _currentLocale = Locale(code, code == 'ar' ? 'EG' : 'US');
+    await prefs.setString(_prefKey, _currentLocale.languageCode);
   }
 
   static Future<void> setLocale(Locale locale) async {
@@ -30,35 +35,55 @@ class AppLocalizations {
     }
   }
 
-  /// ترجمة سريعة
   static String tr(String ar, String en) {
     return isArabic ? ar : en;
   }
-}
 
-/// InheritedWidget لتوفير الترجمات للشاشات
-class LocalizationProvider extends InheritedWidget {
-  final Locale locale;
-
-  const LocalizationProvider({
-    super.key,
-    required this.locale,
-    required super.child,
-  });
-
-  static LocalizationProvider? of(BuildContext context) {
-    return context.dependOnInheritedWidgetOfExactType<LocalizationProvider>();
+  static String t(BuildContext context, String key) {
+    final code = Localizations.localeOf(context).languageCode;
+    return _strings[code]?[key] ?? _strings['ar']?[key] ?? key;
   }
 
-  @override
-  bool updateShouldNotify(LocalizationProvider oldWidget) {
-    return locale != oldWidget.locale;
+  static String trCtx(BuildContext context, String ar, String en) {
+    return Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
   }
 
-  /// ترجمة سريعة من الـ context
-  static String tr(BuildContext context, String ar, String en) {
-    final provider = of(context);
-    if (provider == null) return ar;
-    return provider.locale.languageCode == 'ar' ? ar : en;
-  }
+  static const Map<String, Map<String, String>> _strings = {
+    'ar': {
+      'app_title': 'مساعد الاستثمار',
+      'tab_today': 'اليوم',
+      'tab_radar': 'الرادار',
+      'tab_markets': 'الأسواق',
+      'tab_portfolio': 'محفظتي',
+      'save': 'حفظ',
+      'cancel': 'إلغاء',
+      'retry': 'إعادة المحاولة',
+      'loading': 'جاري التحميل...',
+      'search': 'بحث',
+      'share': 'مشاركة',
+      'no_data': 'لا توجد بيانات',
+      'settings': 'الإعدادات',
+      'language': 'اللغة',
+      'arabic': 'العربية',
+      'english': 'English',
+    },
+    'en': {
+      'app_title': 'Investment Assistant',
+      'tab_today': 'Today',
+      'tab_radar': 'Radar',
+      'tab_markets': 'Markets',
+      'tab_portfolio': 'Portfolio',
+      'save': 'Save',
+      'cancel': 'Cancel',
+      'retry': 'Retry',
+      'loading': 'Loading...',
+      'search': 'Search',
+      'share': 'Share',
+      'no_data': 'No data',
+      'settings': 'Settings',
+      'language': 'Language',
+      'arabic': 'Arabic',
+      'english': 'English',
+    },
+  };
 }

@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dio/dio.dart';
 
 import 'theme/colors.dart';
+import 'theme/app_palette.dart';
 import 'app.dart';
+import 'core/app_localizations.dart';
 import 'api/client.dart';
 import 'api/local_database.dart';
 import 'screens/auth_screen.dart';
@@ -33,6 +36,7 @@ import 'services/polling_service.dart';
 import 'services/portfolio_alert_service.dart';
 
 final darkModeProvider = StateProvider<bool>((ref) => true);
+final localeProvider = StateProvider<Locale>((ref) => const Locale('ar', 'EG'));
 // F8:EF:3F:95:7B:3D:11:51:B0:D8:DA:F0:FA:B0:14:0E:30:8F:E4:A4   //
 
 Future<void> main() async {
@@ -49,35 +53,21 @@ Future<void> main() async {
 
   // Restore auth token for GLMApiClient
   final String? authToken = prefs.getString('auth_token');
-  if (authToken != null && authToken.isNotEmpty) {
+  final bool hasToken = authToken != null && authToken.isNotEmpty;
+  if (hasToken) {
     GLMApiClient.instance.setAuthToken(authToken);
   }
 
-  // ALERTS-API-FIX (2026-10-01): Validate token before trusting it.
-  // Before: hasToken = prefs.containsKey('auth_token') — no validation.
-  // If token expired, user stayed logged in with empty data.
-  // After: call /api/auth/me to verify; if 401, clear token → go to /auth.
-  bool hasToken = prefs.containsKey('auth_token');
-  if (hasToken && authToken != null && authToken.isNotEmpty) {
-    try {
-      final response = await GLMApiClient.instance.dio.get('/api/auth/me');
-      if (response.statusCode != 200 || response.data['success'] != true) {
-        // Token invalid or expired → clear it
-        await prefs.remove('auth_token');
-        GLMApiClient.instance.setAuthToken(null);
-        hasToken = false;
-      }
-    } catch (e) {
-      // Network error → keep token (user might be offline)
-      // Don't punish users for bad connectivity — they'll get redirected
-      // to /auth if the token is actually expired on the next API call.
-      debugPrint('[main] token validation failed (network?): $e');
-    }
-  }
+  // SESSION-VALIDATION-FIX (2026-11-28): /api/auth/me is no longer awaited
+  // here. Doing so blocked runApp() for up to the Dio timeouts (25s connect /
+  // 45s receive) on slow or unavailable networks, delaying the first frame.
+  // Session verification moved to _AppRootState after the first frame; the
+  // user is not considered authenticated until it succeeds.
 
-  // Load theme preference
-  final bool isDarkMode = prefs.getBool('dark_mode') ?? false;
+  // Load theme preference (default to dark mode when no saved choice)
+  final bool isDarkMode = prefs.getBool('dark_mode') ?? true;
 
+  await AppLocalizations.init();
   // Initialize notification service non-blocking (skip if it takes too long)
   unawaited(NotificationService().init());
   unawaited(SubscriptionService.instance.init());
@@ -88,6 +78,7 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         darkModeProvider.overrideWith((ref) => isDarkMode),
+        localeProvider.overrideWith((ref) => AppLocalizations.currentLocale),
       ],
       child: _AppRoot(
         hasToken: hasToken,
@@ -119,20 +110,21 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
   bool _forceUpdate = false;
   dynamic _versionResult;
 
+  // Auth state: only true after a successful background session check.
+  bool _authChecking = false;
+  bool _isAuthenticated = false;
+  bool _servicesStarted = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Delay background alert monitoring slightly so the home dashboard renders smoothly
-      Future.delayed(const Duration(seconds: 4), () {
-        if (mounted) {
-          unawaited(NotificationService().startPortfolioMonitoring());
-          PortfolioAlertService().start();
-        }
-      });
-    });
+    // Only block on auth when a stored token exists; route to /auth otherwise.
+    _authChecking = widget.hasToken;
     _checkForcedUpdate();
+    if (_authChecking) {
+      unawaited(_validateSessionInBackground());
+    }
   }
 
   @override
@@ -146,11 +138,93 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _checkForcedUpdate();
       pollingService.resume();
-      PortfolioAlertService().start();
+      if (_isAuthenticated) {
+        PortfolioAlertService().start();
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       pollingService.pause();
     }
+  }
+
+  /// Verifies the stored token after the first frame. The user is never
+  /// treated as authenticated until the server confirms the session.
+  Future<void> _validateSessionInBackground() async {
+    try {
+      final response = await GLMApiClient.instance.dio
+          .get('/api/auth/me')
+          .timeout(const Duration(seconds: 6));
+      final data = response.data;
+      final verified = response.statusCode == 200 &&
+          data is Map &&
+          data['success'] == true;
+      if (!mounted) return;
+      if (verified) {
+        setState(() {
+          _isAuthenticated = true;
+          _authChecking = false;
+        });
+        _maybeStartAuthenticatedServices();
+      } else {
+        await _clearSession('invalid session response');
+      }
+    } on TimeoutException {
+      debugPrint(
+          '[AppRoot] Session check timed out — unverified, routing to /auth');
+      _markSessionUnverified();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        await _clearSession('401 from /api/auth/me');
+      } else {
+        debugPrint('[AppRoot] Session check network error: $e');
+        _markSessionUnverified();
+      }
+    } catch (e) {
+      debugPrint('[AppRoot] Session check error: $e');
+      _markSessionUnverified();
+    }
+  }
+
+  /// Clears an invalid/expired token and routes to /auth.
+  Future<void> _clearSession(String reason) async {
+    debugPrint('[AppRoot] Clearing stored session: $reason');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('auth_token');
+    } catch (_) {}
+    GLMApiClient.instance.setAuthToken(null);
+    if (!mounted) return;
+    setState(() {
+      _isAuthenticated = false;
+      _authChecking = false;
+    });
+  }
+
+  /// Offline/timeout fallback: do not treat the session as authenticated.
+  /// The stored token is kept so the user can retry once connectivity returns,
+  /// but protected app content stays behind /auth for this launch.
+  void _markSessionUnverified() {
+    if (!mounted) return;
+    setState(() {
+      _isAuthenticated = false;
+      _authChecking = false;
+    });
+  }
+
+  void _maybeStartAuthenticatedServices() {
+    if (_servicesStarted || !_isAuthenticated || _checking || _forceUpdate) {
+      return;
+    }
+    _servicesStarted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Delay background alert monitoring slightly so the home dashboard
+      // renders smoothly, and only after the session is verified.
+      Future.delayed(const Duration(seconds: 4), () {
+        if (!mounted) return;
+        unawaited(NotificationService().startPortfolioMonitoring());
+        PortfolioAlertService().start();
+      });
+    });
   }
 
   Future<void> _checkForcedUpdate() async {
@@ -189,12 +263,13 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
         });
       }
     }
+    _maybeStartAuthenticatedServices();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Show a splash/loading while checking the version.
-    if (_checking) {
+    // Show a splash/loading while checking the version or the session.
+    if (_checking || _authChecking) {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
@@ -258,26 +333,26 @@ class _AppRootState extends State<_AppRoot> with WidgetsBindingObserver {
       );
     }
 
-    // All good — run the normal app.
+    // All good — run the normal app. Only a verified session may reach /home;
+    // unverified, expired, or offline sessions land on /auth.
     return GLMInvestmentApp(
-      initialRoute: widget.hasToken ? '/home' : '/auth',
-      isDarkMode: widget.isDarkMode,
+      initialRoute: _isAuthenticated ? '/home' : '/auth',
     );
   }
 }
 
 class GLMInvestmentApp extends ConsumerWidget {
   final String initialRoute;
-  final bool isDarkMode;
 
   const GLMInvestmentApp({
     super.key,
     required this.initialRoute,
-    required this.isDarkMode,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final locale = ref.watch(localeProvider);
+    final isDark = ref.watch(darkModeProvider);
     return MaterialApp(
       title: 'مساعد الاستثمار ✨',
       debugShowCheckedModeBanner: false,
@@ -285,7 +360,8 @@ class GLMInvestmentApp extends ConsumerWidget {
         useMaterial3: true,
         brightness: Brightness.light,
         primaryColor: AppColors.primary,
-        scaffoldBackgroundColor: const Color(0xFFF8F9FA),
+        scaffoldBackgroundColor: AppPalette.light.background,
+        extensions: const [AppPalette.light],
         colorScheme: ColorScheme.light(
           primary: AppColors.primary,
           secondary: AppColors.secondary,
@@ -306,6 +382,21 @@ class GLMInvestmentApp extends ConsumerWidget {
           elevation: 1,
           margin: EdgeInsets.zero,
         ),
+        popupMenuTheme: PopupMenuThemeData(
+          color: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          shadowColor: Colors.black.withValues(alpha: 0.3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: AppColors.border, width: 1),
+          ),
+          textStyle: const TextStyle(
+            color: Color(0xFF1A1A2E),
+            fontFamily: 'Cairo',
+            fontSize: 14,
+          ),
+        ),
         fontFamily: 'Cairo',
       ),
       darkTheme: ThemeData(
@@ -313,6 +404,7 @@ class GLMInvestmentApp extends ConsumerWidget {
         brightness: Brightness.dark,
         primaryColor: AppColors.primary,
         scaffoldBackgroundColor: AppColors.background,
+        extensions: const [AppPalette.dark],
         colorScheme: const ColorScheme.dark(
           primary: AppColors.primary,
           onPrimary: Colors.white,
@@ -339,6 +431,21 @@ class GLMInvestmentApp extends ConsumerWidget {
           elevation: 0,
           margin: EdgeInsets.zero,
         ),
+        popupMenuTheme: PopupMenuThemeData(
+          color: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          shadowColor: Colors.black.withValues(alpha: 0.5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: AppColors.border, width: 1),
+          ),
+          textStyle: const TextStyle(
+            color: AppColors.text,
+            fontFamily: 'Cairo',
+            fontSize: 14,
+          ),
+        ),
         textTheme: const TextTheme(
           bodyLarge: TextStyle(color: AppColors.text, fontFamily: 'Cairo'),
           bodyMedium: TextStyle(color: AppColors.text, fontFamily: 'Cairo'),
@@ -359,8 +466,8 @@ class GLMInvestmentApp extends ConsumerWidget {
         ),
         fontFamily: 'Cairo',
       ),
-      themeMode: isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      locale: const Locale('ar', 'EG'),
+      themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+      locale: locale,
       supportedLocales: const [Locale('ar', 'EG'), Locale('en', 'US')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

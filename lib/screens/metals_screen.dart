@@ -6,6 +6,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/official_links.dart';
 import '../theme/colors.dart';
 import '../api/client.dart';
 import '../models/types.dart';
@@ -139,6 +140,44 @@ class _MetalsScreenState extends State<MetalsScreen> {
             icon: const Icon(Icons.arrow_back),
             onPressed: () => Navigator.pop(context),
           ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.share_rounded, size: 18),
+              tooltip: 'مشاركة',
+              onPressed: () async {
+                final data = await _goldPricesFuture;
+                if (!mounted || data == null) return;
+                final karats = data.prices?.karats ?? [];
+                final ounce = data.prices?.ounce;
+                GoldPrice? findKarat(String key) {
+                  for (final k in karats) {
+                    if (k.key == key) return k;
+                  }
+                  return null;
+                }
+
+                String karatLine(String key) {
+                  final k = findKarat(key);
+                  if (k == null) return '';
+                  return '${k.nameAr}: ${k.pricePerGram.toStringAsFixed(0)} ج.م';
+                }
+
+                final body = [
+                  karatLine('24'),
+                  karatLine('21'),
+                  karatLine('18'),
+                  if (ounce != null)
+                    'أونصة الذهب: ${ounce.price.toStringAsFixed(0)} ج.م',
+                ].where((s) => s.isNotEmpty).join('\n');
+                if (!mounted) return;
+                OfficialLinks.showQuickShareModal(
+                  context,
+                  title: 'أسعار الذهب اليوم',
+                  body: body.isEmpty ? 'لا توجد بيانات أسعار متاحة' : body,
+                );
+              },
+            ),
+          ],
         ),
         body: FutureBuilder<GoldResponse?>(
           future: _goldPricesFuture,
@@ -542,7 +581,7 @@ class _MetalsScreenState extends State<MetalsScreen> {
                       borderRadius: BorderRadius.circular(8)),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      dropdownColor: AppColors.surfaceMuted,
+                      dropdownColor: Theme.of(context).colorScheme.surface,
                       value: _selectedKarat,
                       items: karats
                           .map((k) => DropdownMenuItem(
@@ -688,7 +727,7 @@ class _MetalsScreenState extends State<MetalsScreen> {
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      dropdownColor: AppColors.surfaceMuted,
+                      dropdownColor: Theme.of(context).colorScheme.surface,
                       value: _calcKarat,
                       items: [
                         ...karats.map((k) => DropdownMenuItem(

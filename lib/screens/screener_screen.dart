@@ -149,14 +149,34 @@ class _ScreenerScreenState extends State<ScreenerScreen>
           actions: [
             PopupMenuButton<String>(
               icon: const Icon(Icons.sort_rounded, color: AppColors.text),
+              color: Theme.of(context).colorScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 8,
+              shadowColor: Colors.black.withValues(alpha: 0.4),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: AppColors.border, width: 1),
+              ),
               onSelected: (val) {
                 setState(() => _sortMode = val);
                 _refresh();
               },
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'score', child: Text('حسب النقاط')),
-                PopupMenuItem(value: 'change', child: Text('حسب التغير %')),
-                PopupMenuItem(value: 'ticker', child: Text('حسب الاسم')),
+                PopupMenuItem(
+                  value: 'score',
+                  child: Text('حسب النقاط',
+                      style: TextStyle(color: AppColors.text)),
+                ),
+                PopupMenuItem(
+                  value: 'change',
+                  child: Text('حسب التغير %',
+                      style: TextStyle(color: AppColors.text)),
+                ),
+                PopupMenuItem(
+                  value: 'ticker',
+                  child: Text('حسب الاسم',
+                      style: TextStyle(color: AppColors.text)),
+                ),
               ],
             ),
           ],

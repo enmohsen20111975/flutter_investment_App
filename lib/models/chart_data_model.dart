@@ -87,36 +87,3 @@ class ChartDataModel {
     return null;
   }
 }
-
-class ChartDataResponse {
-  final bool success;
-  final String? ticker;
-  final List<ChartDataModel> data;
-  final String? error;
-
-  ChartDataResponse({
-    this.success = true,
-    this.ticker,
-    this.data = const [],
-    this.error,
-  });
-
-  factory ChartDataResponse.fromJson(Map<String, dynamic> json) {
-    final rawData = json['data'];
-    final listData = rawData is List ? rawData : [];
-    final chartList = listData
-        .map((e) => e is Map
-            ? ChartDataModel.fromJson(Map<String, dynamic>.from(e))
-            : null)
-        .where((e) => e != null)
-        .cast<ChartDataModel>()
-        .toList();
-
-    return ChartDataResponse(
-      success: json['success'] != false,
-      ticker: json['ticker']?.toString(),
-      data: chartList,
-      error: json['error']?.toString(),
-    );
-  }
-}

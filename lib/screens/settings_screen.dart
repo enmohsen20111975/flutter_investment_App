@@ -4,10 +4,14 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../main.dart';
 import '../core/app_localizations.dart';
+import '../core/official_links.dart';
 import '../theme/colors.dart';
+import '../theme/app_palette.dart';
 import '../theme/typography.dart';
 import '../api/client.dart';
 import '../models/types.dart';
@@ -15,21 +19,19 @@ import '../widgets/state_view.dart';
 import '../services/subscription_service.dart';
 import '../services/version_service.dart';
 
-class SettingsScreen extends StatefulWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   User? _user;
   String _riskTolerance = 'medium';
   String _appVersion = '';
   bool _devModeEnabled = false;  // FIX (FLUTTER-PROD-3): developer features خلف dev mode
-  String _language = 'ar';
   bool _notifications = true;
-  bool _darkMode = false;
 
   @override
   void initState() {
@@ -42,9 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() {
       _riskTolerance = prefs.getString('risk_tolerance') ?? 'medium';
-      _language = prefs.getString('language') ?? 'ar';
       _notifications = prefs.getBool('notifications') ?? true;
-      _darkMode = prefs.getBool('dark_mode') ?? false;
       // FIX (FLUTTER-PROD-3): developer features خلف dev mode toggle
       // 5 taps على version card = enable dev mode (similar to Android developer options)
       _devModeEnabled = prefs.getBool('dev_mode_enabled') ?? false;
@@ -149,18 +149,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('تسجيل الخروج'),
-          content: const Text('هل تريد تسجيل الخروج من حسابك؟'),
+          title: Text('تسجيل الخروج'),
+          content: Text('هل تريد تسجيل الخروج من حسابك؟'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('إلغاء')),
+                child: Text('إلغاء')),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
               style:
                   ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
               child:
-                  const Text('خروج', style: TextStyle(color: AppColors.white)),
+                  Text('خروج', style: TextStyle(color: AppColors.white)),
             ),
           ],
         ),
@@ -180,7 +180,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: context.palette.background,
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -191,30 +191,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'الإعدادات',
                 subtitle: 'تخصيص التطبيق وإدارة الحساب',
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16),
 
               // Account Section
               const SectionHeader(title: 'الحساب', icon: Icons.person),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               _buildAccountCard(),
-              const SizedBox(height: 20),
+              SizedBox(height: 20),
 
               // Preferences Section
               const SectionHeader(title: 'التفضيلات', icon: Icons.tune),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               _buildSettingsCard(
                 icon: Icons.shield_outlined,
                 title: 'مستوى تحمل المخاطر',
                 child: DropdownButtonFormField<String>(
                   initialValue: _riskTolerance,
-                  decoration: const InputDecoration(
+                  dropdownColor: Theme.of(context).colorScheme.surface,
+                  decoration: InputDecoration(
                     border: InputBorder.none,
                     contentPadding: EdgeInsets.zero,
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'low', child: Text('منخفض')),
-                    DropdownMenuItem(value: 'medium', child: Text('متوسط')),
-                    DropdownMenuItem(value: 'high', child: Text('مرتفع')),
+                  items: [
+                    DropdownMenuItem(
+                        value: 'low',
+                        child: Text('منخفض',
+                            style: TextStyle(color: context.palette.text))),
+                    DropdownMenuItem(
+                        value: 'medium',
+                        child: Text('متوسط',
+                            style: TextStyle(color: context.palette.text))),
+                    DropdownMenuItem(
+                        value: 'high',
+                        child: Text('مرتفع',
+                            style: TextStyle(color: context.palette.text))),
                   ],
                   onChanged: (v) {
                     setState(() => _riskTolerance = v ?? 'medium');
@@ -236,28 +246,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Icons.language,
                 title: 'English Language',
                 subtitle: 'Switch between Arabic and English',
-                value: _language == 'en',
-                onChanged: (v) {
-                  setState(() => _language = v ? 'en' : 'ar');
-                  _saveSetting('language', _language);
-                  AppLocalizations.setLocale(v ? const Locale('en', 'US') : const Locale('ar', 'EG'));
+                value: ref.watch(localeProvider).languageCode == 'en',
+                onChanged: (v) async {
+                  final newLocale =
+                      v ? const Locale('en', 'US') : const Locale('ar', 'EG');
+                  await AppLocalizations.setLocale(newLocale);
+                  if (!mounted) return;
+                  ref.read(localeProvider.notifier).state = newLocale;
                 },
               ),
               _buildToggleCard(
                 icon: Icons.dark_mode_outlined,
                 title: 'الوضع الداكن',
                 subtitle: 'استخدام المظهر الداكن',
-                value: _darkMode,
+                value: ref.watch(darkModeProvider),
                 onChanged: (v) {
-                  setState(() => _darkMode = v);
+                  ref.read(darkModeProvider.notifier).state = v;
                   _saveSetting('dark_mode', v);
                 },
               ),
-              const SizedBox(height: 20),
+              SizedBox(height: 20),
 
               // Connection Section
               const SectionHeader(title: 'الاتصال', icon: Icons.cloud),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               // FIX (FLUTTER-PROD-3): developer features خلف dev mode toggle
               // (5 taps على version card = enable/disable dev mode)
               if (_devModeEnabled) ...[
@@ -273,12 +285,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: 'التحقق من اتصال الخادم',
                   onTap: () => _testConnection(),
                 ),
-                const SizedBox(height: 20),
+                SizedBox(height: 20),
               ],
 
               // About Section
               const SectionHeader(title: 'حول التطبيق', icon: Icons.info),
-              const SizedBox(height: 8),
+              SizedBox(height: 8),
               _buildSettingsCard(
                 icon: Icons.code,
                 title: 'الإصدار',
@@ -291,7 +303,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'invist.m2y.net',
                 onTap: () => _openWebsite(),
               ),
-              const SizedBox(height: 20),
+              SizedBox(height: 20),
+
+              // تواصل معنا وانضم لمجتمعنا
+              const SectionHeader(title: 'تواصل معنا وانضم لمجتمعنا', icon: Icons.people),
+              SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  _quickLinkButton(Icons.language, 'الموقع', () => OfficialLinks.openUrl(OfficialLinks.website)),
+                  _quickLinkButton(Icons.smart_toy_rounded, 'بوت التحليل', () => OfficialLinks.openUrl(OfficialLinks.telegramBot)),
+                  _quickLinkButton(Icons.send_rounded, 'تليجرام', () => OfficialLinks.openUrl(OfficialLinks.telegram)),
+                  _quickLinkButton(Icons.chat_rounded, 'واتساب', () => OfficialLinks.openUrl(OfficialLinks.whatsapp)),
+                  _quickLinkButton(Icons.facebook_rounded, 'فيسبوك', () => OfficialLinks.openUrl(OfficialLinks.facebook)),
+                  _quickLinkButton(Icons.share_rounded, 'مشاركة', () => OfficialLinks.showQuickShareModal(context, title: 'مساعد الاستثمار', body: 'منصة ذكية للاستثمار')),
+                ],
+              ),
+              SizedBox(height: 20),
 
               // Logout
               if (_user != null) ...[
@@ -299,8 +328,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: _handleLogout,
-                    icon: const Icon(Icons.logout, color: AppColors.white),
-                    label: const Text('تسجيل الخروج',
+                    icon: Icon(Icons.logout, color: AppColors.white),
+                    label: Text('تسجيل الخروج',
                         style: TextStyle(
                             color: AppColors.white,
                             fontWeight: FontWeight.w600)),
@@ -317,8 +346,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: () => Navigator.of(context).pushNamed('/auth'),
-                    icon: const Icon(Icons.login, color: AppColors.white),
-                    label: const Text('تسجيل الدخول',
+                    icon: Icon(Icons.login, color: AppColors.white),
+                    label: Text('تسجيل الدخول',
                         style: TextStyle(
                             color: AppColors.white,
                             fontWeight: FontWeight.w600)),
@@ -331,7 +360,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ],
-              const SizedBox(height: 40),
+              SizedBox(height: 40),
             ],
           ),
         ),
@@ -350,9 +379,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: context.palette.border),
       ),
       child: _user != null
           ? Row(
@@ -365,21 +394,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   child: Text(
                     _getUserInitials(),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
                         color: AppColors.primary),
                   ),
                 ),
-                const SizedBox(width: 12),
+                SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_user?.username ?? _user?.name ?? 'مستخدم',
-                          style: AppTypography.titleSmall),
-                      Text(_user?.email ?? '', style: AppTypography.bodySmall),
-                      const SizedBox(height: 4),
+                          style: AppTypography.titleSmall(context)),
+                      Text(_user?.email ?? '', style: AppTypography.bodySmall(context)),
+                      SizedBox(height: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 2),
@@ -389,7 +418,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         child: Text(
                           _user?.subscriptionTier ?? 'free',
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
                               color: AppColors.primary),
@@ -405,27 +434,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceMuted,
+                    color: context.palette.surfaceMuted,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.person_outline,
-                      color: AppColors.textMuted, size: 24),
+                  child: Icon(Icons.person_outline,
+                      color: context.palette.textMuted, size: 24),
                 ),
-                const SizedBox(width: 12),
+                SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('غير مسجل الدخول',
+                      Text('غير مسجل الدخول',
                           style: TextStyle(
                               fontSize: 14, fontWeight: FontWeight.w600)),
                       Text('سجل دخولك للوصول لجميع الميزات',
-                          style: AppTypography.bodySmall),
+                          style: AppTypography.bodySmall(context)),
                     ],
                   ),
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _quickLinkButton(IconData icon, String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 90,
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: context.palette.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: context.palette.border),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: AppColors.primary, size: 24),
+            SizedBox(height: 6),
+            Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -444,9 +497,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: context.palette.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(color: context.palette.border),
           ),
           child: Row(
             children: [
@@ -457,21 +510,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderRadius: BorderRadius.circular(8)),
                 child: Icon(icon, size: 18, color: AppColors.primary),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: AppTypography.titleSmall),
+                    Text(title, style: AppTypography.titleSmall(context)),
                     if (subtitle != null)
-                      Text(subtitle, style: AppTypography.bodySmall),
+                      Text(subtitle, style: AppTypography.bodySmall(context)),
                   ],
                 ),
               ),
               if (child != null)
                 Expanded(child: child)
               else if (onTap != null)
-                const Icon(Icons.chevron_left, color: AppColors.textMuted),
+                Icon(Icons.chevron_left, color: context.palette.textMuted),
             ],
           ),
         ),
@@ -490,9 +543,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.palette.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: context.palette.border),
       ),
       child: Row(
         children: [
@@ -503,14 +556,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(8)),
             child: Icon(icon, size: 18, color: AppColors.primary),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: AppTypography.titleSmall),
+                Text(title, style: AppTypography.titleSmall(context)),
                 if (subtitle != null)
-                  Text(subtitle, style: AppTypography.bodySmall),
+                  Text(subtitle, style: AppTypography.bodySmall(context)),
               ],
             ),
           ),
@@ -531,10 +584,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('عنوان الخادم'),
+          title: Text('عنوان الخادم'),
           content: TextField(
             controller: ctrl,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'URL',
               hintText: 'https://invist.m2y.net',
             ),
@@ -542,7 +595,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('إلغاء')),
+                child: Text('إلغاء')),
             ElevatedButton(
               onPressed: () {
                 api.setBaseUrl(ctrl.text.trim());
@@ -556,7 +609,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style:
                   ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
               child:
-                  const Text('حفظ', style: TextStyle(color: AppColors.white)),
+                  Text('حفظ', style: TextStyle(color: AppColors.white)),
             ),
           ],
         ),
@@ -566,7 +619,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _testConnection() async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('جاري فحص الاتصال...')),
+      SnackBar(content: Text('جاري فحص الاتصال...')),
     );
     try {
       final result = await api.healthCheck();
